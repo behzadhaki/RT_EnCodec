@@ -10,9 +10,9 @@ function hann(n) {
   for (let i = 0; i < n; i++) w[i] = 0.5 * (1 - Math.cos(2 * Math.PI * i / (n - 1)));
   return w;
 }
-const WINDOW = hann(FFT_N);
+export const WINDOW = hann(FFT_N);
 
-function fft(re, im) {
+export function fft(re, im) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
     let b = n >> 1;
@@ -41,15 +41,16 @@ function fft(re, im) {
 }
 
 // Returns { magDB, nFrames, nBins, dBmin, dBmax }.
-export function computeSTFT(samples) {
+// Pass a larger `hop` to bound the frame count on long signals.
+export function computeSTFT(samples, hop = HOP) {
   const nBins   = FFT_N >> 1;
-  const nFrames = Math.max(1, Math.floor((samples.length - FFT_N) / HOP) + 1);
+  const nFrames = Math.max(1, Math.floor((samples.length - FFT_N) / hop) + 1);
   const magDB   = new Float32Array(nFrames * nBins);
   const re = new Float32Array(FFT_N), im = new Float32Array(FFT_N);
   let dBmax = -Infinity;
 
   for (let f = 0; f < nFrames; f++) {
-    const s = f * HOP;
+    const s = f * hop;
     re.fill(0); im.fill(0);
     for (let i = 0; i < FFT_N; i++) re[i] = (samples[s + i] || 0) * WINDOW[i];
     fft(re, im);
@@ -61,6 +62,51 @@ export function computeSTFT(samples) {
     }
   }
   return { magDB, nFrames, nBins, dBmin: Math.max(dBmax - 100, -120), dBmax };
+}
+
+// Slaney mel scale: linear below 1 kHz, logarithmic above.
+const MEL_LOG_STEP = Math.log(6.4) / 27;
+export function hzToMel(hz) {
+  return hz < 1000 ? hz * 3 / 200 : 15 + Math.log(hz / 1000) / MEL_LOG_STEP;
+}
+export function melToHz(mel) {
+  return mel < 15 ? mel * 200 / 3 : 1000 * Math.exp((mel - 15) * MEL_LOG_STEP);
+}
+
+// Pools a computeSTFT() result into nMels area-normalised triangular bands
+// spanning 0..sampleRate/2. Same return shape, with nBins = nMels.
+export function stftToMel(stft, sampleRate, nMels = 128) {
+  const { magDB, nFrames, nBins } = stft;
+  const melMax = hzToMel(sampleRate / 2);
+  const edges = Float64Array.from({ length: nMels + 2 }, (_, i) => melToHz(melMax * i / (nMels + 1)));
+  const binHz = sampleRate / FFT_N;
+  const filters = [];
+  for (let m = 0; m < nMels; m++) {
+    const lo = edges[m], mid = edges[m + 1], hi = edges[m + 2];
+    const k0 = Math.ceil(lo / binHz), k1 = Math.min(nBins - 1, Math.floor(hi / binHz));
+    const w = [];
+    for (let k = k0; k <= k1; k++) {
+      const hz = k * binHz;
+      w.push(Math.max(0, Math.min((hz - lo) / (mid - lo), (hi - hz) / (hi - mid))) * 2 / (hi - lo));
+    }
+    filters.push({ k0, w });
+  }
+
+  const out = new Float32Array(nFrames * nMels);
+  const power = new Float64Array(nBins);
+  let dBmax = -Infinity;
+  for (let f = 0; f < nFrames; f++) {
+    for (let k = 0; k < nBins; k++) power[k] = Math.pow(10, magDB[f * nBins + k] / 10);
+    for (let m = 0; m < nMels; m++) {
+      const { k0, w } = filters[m];
+      let sum = 0;
+      for (let i = 0; i < w.length; i++) sum += w[i] * power[k0 + i];
+      const db = sum > 1e-12 ? 10 * Math.log10(sum) : -120;
+      out[f * nMels + m] = db;
+      if (db > dBmax) dBmax = db;
+    }
+  }
+  return { magDB: out, nFrames, nBins: nMels, dBmin: Math.max(dBmax - 80, -120), dBmax };
 }
 
 // 5-stop linear colormap interpolation. Returns [r, g, b].

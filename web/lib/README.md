@@ -196,7 +196,7 @@ STFT computation and canvas rendering.
 
 ```js
 import {
-  computeSTFT, stftToOffscreen, drawStrip, cmap,
+  computeSTFT, stftToMel, hzToMel, melToHz, stftToOffscreen, drawStrip, cmap,
   FFT_N, HOP, PLASMA, OCEAN, HOT,
 } from './lib/stft.js';
 ```
@@ -206,7 +206,82 @@ import {
 | `FFT_N` | FFT window size (2048) |
 | `HOP` | Hop size in samples (512) |
 | `PLASMA` / `OCEAN` / `HOT` | Built-in colormap stop arrays |
-| `computeSTFT(samples)` | Returns a `Float32Array[]` of magnitude frames (log-scaled, 0–1) |
+| `computeSTFT(samples, hop = HOP)` | Returns `{ magDB, nFrames, nBins, dBmin, dBmax }`; `magDB` is a flat `Float32Array` in dB, indexed `[frame * nBins + bin]` |
+| `stftToMel(stft, sampleRate, nMels = 128)` | Pools an STFT into Slaney mel bands; same return shape, so it works with `stftToOffscreen` |
+| `hzToMel(hz)` / `melToHz(mel)` | Slaney mel scale conversion |
 | `stftToOffscreen(stft, stops)` | Renders STFT to an `OffscreenCanvas`; cache and invalidate on resize |
 | `drawStrip(canvas, stft, stops, dpr)` | Draws directly to a visible canvas (re-renders each call) |
 | `cmap(t, stops)` | Maps a 0–1 value to an `[r,g,b]` colour via a stop array |
+
+---
+
+## `salience.js`
+
+Thresholds an STFT and resynthesises the audio that is left, so masked figures and playback match. `snac.html` runs it through `../salience-worker.js`.
+
+```js
+import { salientFilter, maskSTFT } from './lib/salience.js';
+```
+
+| Export | Description |
+|---|---|
+| `salientFilter(samples, sampleRate, { method, threshold, peakDb? })` | Returns `{ audio, mask, peakDb, kept }`. `'contrast'` keeps bins `threshold` dB above their neighbourhood in frequency or time; `'level'` keeps bins above `threshold` dB (negative) relative to the peak |
+| `maskSTFT(stft, start, hop, mask)` | Applies that mask to a `computeSTFT()` result with any hop, for display |
+
+---
+
+## `dereverb.js`
+
+Single-channel late-reverb suppression. `snac.html` runs it on the source through `../source-fx-worker.js` before encoding.
+
+| Export | Description |
+|---|---|
+| `suppressReverb(samples, sampleRate, { rt60, amount })` | Returns a new `Float32Array`. `rt60` is the decay time in seconds; `amount` runs from 0 (unchanged) to 1 |
+
+---
+
+## `eq.js`
+
+Zero-phase Butterworth low-pass (run forwards and backwards, so output stays time-aligned). `snac.html` runs it on the source after dereverb, through `../source-fx-worker.js`.
+
+| Export | Description |
+|---|---|
+| `lowPass(samples, sampleRate, { cutoff, slope })` | Returns a new `Float32Array`. `cutoff` in Hz (-6 dB point); `slope` is 12, 24 or 48 dB per octave |
+| `lowPassActive(cutoff, sampleRate)` | False when the cutoff is too close to Nyquist to do anything |
+
+---
+
+## `loudness.js`
+
+| Export | Description |
+|---|---|
+| `loudness(samples, sampleRate)` | Integrated loudness of a mono signal in LUFS (ITU-R BS.1770 weighting and gating); `-Infinity` for silence. `snac.html` uses it to match playback volumes |
+
+---
+
+## `onsets.js` and `phonemes.js`
+
+Used by `snac.html` to mark hits and phonemes. Phoneme scores come from `../phoneme-worker.js` (wav2vec2 espeak IPA, needs `serialization/phoneme_onnx/model.onnx`).
+
+| Export | Description |
+|---|---|
+| `onsetStrength(samples, sampleRate)` | Spectral-flux envelope `{ env, hop }`; cache it |
+| `pickOnsets(strength, sensitivity)` | `[{ t, strength }]`; sensitivity 0–1 |
+| `transcribe(scores)` | CTC reading: `[{ t, end, symbol, confidence, vowel }]` |
+| `phonemesAtOnsets(scores, onsets)` | Exactly one phoneme per onset, same shape |
+| `familyScores(scores)` | Frame scores summed into the sound families in `FAMILY_NAMES`, plus the blank share |
+| `scoresToCsv(scores)` | Every frame and symbol as CSV text |
+
+---
+
+## `groups.js`
+
+Experimental. Finds the few short phoneme sequences that recur in one clip, without predefined categories. `snac.html` runs it through `../groups-worker.js`.
+
+| Export | Description |
+|---|---|
+| `groupHits(scores, onsets, maxGroups)` | Default. One segment per onset; hits that unfold alike share a group. Same result shape as below |
+| `groupSequences(scores, maxGroups)` | No onsets. `{ segments: [{ t, end, group }], groups: [{ symbols, count, example }] }`; groups are numbered by first appearance and only mean something within that clip |
+| `renderGroups(found, { sound, levels, sampleRate, follow })` | The clip rebuilt from each group's example, cut from `sound`; `follow` copies the loudness of the replaced segments, measured in `levels` |
+
+On synthetic drums, about 84% of hits were found within 30 ms and grouped with the right drum by `groupHits` (at most 3 groups), against 36% by `groupSequences`.

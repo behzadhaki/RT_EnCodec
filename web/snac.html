@@ -30,7 +30,24 @@
   .status { color: var(--muted); font-size: 13px; min-height: 18px; }
   .bar { height: 4px; background: #20262f; border-radius: 3px; overflow: hidden; margin-top: 8px; }
   .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
-  canvas { width: 100%; height: 72px; background: #0b0e13; border: 1px solid var(--line); border-radius: 7px; display: block; }
+  canvas { width: 100%; height: 72px; display: block; }
+  .fig { position: relative; overflow: hidden; background: #0b0e13; border: 1px solid var(--line); border-radius: 7px; cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+  .fig > canvas.marks { position: absolute; inset: 0; height: 100%; pointer-events: none; }
+  .phon { font: 13px ui-monospace, Menlo, monospace; color: var(--fg); overflow-wrap: anywhere; margin-top: 4px; }
+  .phon .v { color: var(--accent2); }
+  .phon .c { color: #7fe3d4; }
+  .phon .unsure { opacity: .5; }
+  .phon button { font: inherit; padding: 3px 9px; margin: 4px 4px 0 0; }
+  .selecting .fig { cursor: crosshair; touch-action: none; }
+  .fig > b { position: absolute; border: 1px solid #fff; background: rgba(255,255,255,.18); pointer-events: none; display: none; }
+  #srcFig { cursor: crosshair; touch-action: none; }
+  #srcFig > b { display: block; top: 0; bottom: 0; border-width: 0 2px; border-color: var(--accent); background: none; box-shadow: 0 0 0 9999px rgba(11,14,19,.72); }
+  #srcFig > i { display: none; }
+  #region input, input.num { width: 78px; background: #20262f; color: var(--fg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; font-size: 13px; }
+  button.active { border-color: var(--accent); color: var(--accent); }
+  .fig > i { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 3px #000; pointer-events: none; }
+  canvas.spec { height: 150px; }
+  canvas.phonmap { height: 208px; }
   .wave-label { color: var(--muted); font-size: 12px; margin: 10px 0 4px; }
   table { width: 100%; border-collapse: collapse; margin-top: 4px; }
   th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
@@ -59,10 +76,51 @@
       <button id="encodeBtn" class="primary" disabled>Encode</button>
     </div>
 
+    <div id="loader" style="display:none; margin-top:12px">
+      <div class="wave-label" id="srcLabel"></div>
+      <div class="fig" id="srcFig"><canvas id="waveSrc" width="1600" height="72"></canvas><b></b><i></i></div>
+      <div class="row" style="margin-top:8px">
+        <label class="fld">Encode region</label>
+        <span><input type="number" class="num" id="cT0" min="0" step="0.1" aria-label="Encode from, seconds"> – <input type="number" class="num" id="cT1" min="0" step="0.1" aria-label="Encode to, seconds"> s</span>
+        <button id="cropPlay">▶ Selection</button>
+        <select id="srcHear" aria-label="What the selection preview plays" style="display:none">
+          <option value="processed">Preview: processed</option>
+          <option value="orig">Preview: unprocessed</option>
+          <option value="removed">Preview: only what was removed</option>
+        </select>
+        <label class="meta"><input type="checkbox" class="loopchk" checked> Loop</label>
+        <button id="cropAll">Whole file</button>
+      </div>
+      <div class="hint">Drag on the waveform to choose what to encode, or drag either edge to adjust it.</div>
+      <div class="row" style="margin-top:10px">
+        <label class="fld" for="drvMode">Dereverb</label>
+        <select id="drvMode">
+          <option value="off">Off</option>
+          <option value="spectral">Spectral suppression</option>
+        </select>
+        <span id="drvOpts" class="row" style="display:none">
+          <label class="meta">Decay <input type="range" id="drvRt" min="0.2" max="4" step="0.1" value="0.8" style="width:110px; vertical-align:middle"> <span id="drvRtVal"></span></label>
+          <label class="meta">Amount <input type="range" id="drvAmt" min="0" max="100" step="5" value="70" style="width:110px; vertical-align:middle"> <span id="drvAmtVal"></span></label>
+        </span>
+      </div>
+      <div class="hint" id="drvHint" style="display:none">Raise Decay until the tail goes, then lower Amount if it sounds watery or notes get cut short.</div>
+      <div class="row" style="margin-top:10px">
+        <label class="fld" for="lpMode">EQ low-pass</label>
+        <select id="lpMode">
+          <option value="off">Off</option>
+          <option value="12">12 dB/oct (gentle)</option>
+          <option value="24">24 dB/oct</option>
+          <option value="48">48 dB/oct (steep)</option>
+        </select>
+        <label class="meta" id="lpOpts" style="display:none">Cutoff <input type="range" id="lpCut" min="0" max="1" step="0.005" style="width:180px; vertical-align:middle"> <span id="lpCutVal"></span></label>
+      </div>
+      <div class="hint" id="fxHint" style="display:none">Applied to the source before SNAC. The faint waveform shows what was removed.</div>
+    </div>
+
     <div class="row" style="margin-top:12px; padding-top:12px; border-top:1px solid var(--line)">
       <label class="fld">Processing</label>
       <select id="procMode">
-        <option value="whole">Whole file (one pass)</option>
+        <option value="whole">One pass</option>
         <option value="chunked">Chunked</option>
       </select>
       <span id="chunkOpts" style="display:none">
@@ -75,7 +133,7 @@
         </span>
       </span>
     </div>
-    <div class="hint" id="procHint">Whole file: exact, memory grows with length. Chunked: each chunk is an independent encode→decode unit; SNAC convs are non-causal so chunk edges lack context → seam artifacts. OLA overlaps chunks and crossfades them to smooth the seams. Chunk/overlap snap to 2048-sample boundaries.</div>
+    <div class="hint" id="procHint">One pass: exact, memory grows with length. Chunked: each chunk is an independent encode→decode unit; SNAC convs are non-causal so chunk edges lack context → seam artifacts. OLA overlaps chunks and crossfades them to smooth the seams. Chunk/overlap snap to 2048-sample boundaries.</div>
 
     <div class="bar"><i id="prog"></i></div>
     <div class="status" id="status">Pick a model and an audio file.</div>
@@ -84,40 +142,160 @@
   <div class="panel" id="result" style="display:none">
     <div class="meta" id="metaLine"></div>
 
-    <div class="wave-label">Original (mono, resampled to model rate)</div>
-    <canvas id="waveOrig" width="1600" height="72"></canvas>
+    <div class="row" style="margin-top:10px">
+      <label class="fld">Display</label>
+      <label><input type="checkbox" class="viewchk" data-view="wave" checked> Waveform</label>
+      <label><input type="checkbox" class="viewchk" data-view="stft" checked> STFT</label>
+      <label><input type="checkbox" class="viewchk" data-view="mel" checked> Mel spectrogram</label>
+      <label><input type="checkbox" class="viewchk" data-view="phon" checked> Phoneme heatmap <span class="meta">(needs Phonemes on)</span></label>
+    </div>
 
-    <div class="wave-label">Reconstruction</div>
-    <canvas id="waveRecon" width="1600" height="72"></canvas>
+    <div class="row" id="region" style="margin-top:10px">
+      <label class="fld">Region</label>
+      <button id="selRegion" aria-pressed="false">Select region</button>
+      <span><input type="number" id="vT0" min="0" step="0.1" aria-label="Region start, seconds"> – <input type="number" id="vT1" min="0" step="0.1" aria-label="Region end, seconds"> s</span>
+      <span><input type="number" id="vF0" min="0" step="100" aria-label="Lowest frequency, Hz"> – <input type="number" id="vF1" min="0" step="100" aria-label="Highest frequency, Hz"> Hz</span>
+      <button id="fullView">Full view</button>
+    </div>
+    <div class="hint">Press <b>Select region</b> (or hold Shift) and drag a box on a spectrogram to zoom into that time and frequency range. On a waveform the drag selects time only. Pinch, or Ctrl/⌘ + scroll, zooms time around the pointer; scroll sideways to pan. All plots move together.</div>
+
+    <div class="row" style="margin-top:10px">
+      <label class="fld" for="salMethod">Salience</label>
+      <select id="salMethod">
+        <option value="off">Off (show and play everything)</option>
+        <option value="contrast">Stands out from its surroundings</option>
+        <option value="level">Loud parts only</option>
+      </select>
+      <input type="range" id="salThr" aria-label="Salience threshold" style="display:none; width:180px">
+      <span class="meta" id="salInfo"></span>
+    </div>
+    <div class="hint">Hides quieter or less distinct content in every figure and removes it from playback, for both signals. Drag the slider right to keep less.</div>
+
+    <div class="row" style="margin-top:10px">
+      <label class="fld">Detect</label>
+      <label><input type="checkbox" id="onsetChk"> Onsets</label>
+      <label class="meta" id="onsetOpts" style="display:none">Sensitivity <input type="range" id="onsetSens" min="0" max="1" step="0.05" value="0.6" style="width:110px; vertical-align:middle"></label>
+      <label><input type="checkbox" id="phonChk"> Phonemes</label>
+      <label><input type="checkbox" id="grpChk"> Groups <span class="meta">(experimental)</span></label>
+      <label class="meta" id="grpOpts" style="display:none">at most <input type="number" class="num" id="grpN" min="2" max="16" step="1" value="3" style="width:52px">
+        <select id="grpFrom" aria-label="How groups are timed"><option value="onsets">timed by onsets</option><option value="free">without onsets</option></select></label>
+      <select id="detectOn" aria-label="Which signal to analyse">
+        <option value="recon">in reconstruction</option>
+        <option value="orig">in original</option>
+        <option value="both">in both</option>
+      </select>
+      <span class="meta" id="detectInfo"></span>
+    </div>
+    <div class="hint">With Onsets on, every onset gets one phoneme, even an unsure one (shown faint). With Onsets off, phonemes come from free transcription, which only reports what the model clearly hears. Groups gives the same letter to hits whose phonemes unfold alike, A, B, C… in order of appearance; letters can't be compared between clips. Without onsets, it finds the hits from the phonemes alone, with much looser timing.</div>
+    <div id="phonText"></div>
+    <div id="grpText"></div>
+
+    <div data-view="wave">
+      <div class="wave-label">Waveform · original (mono, resampled to model rate)</div>
+      <div class="fig"><canvas id="waveOrig" width="1600" height="72"></canvas><canvas class="marks" data-which="orig"></canvas><i></i><b></b></div>
+      <div class="wave-label">Waveform · reconstruction</div>
+      <div class="fig"><canvas id="waveRecon" width="1600" height="72"></canvas><canvas class="marks" data-which="recon"></canvas><i></i><b></b></div>
+      <div id="grpFig" style="display:none">
+        <div class="wave-label">Waveform · rebuilt from groups</div>
+        <div class="fig" data-kind="wave"><canvas id="waveGroups" width="1600" height="72"></canvas><canvas class="marks" data-which="groups"></canvas><i></i><b></b></div>
+      </div>
+    </div>
+    <div data-view="stft">
+      <div class="wave-label">STFT · original (linear frequency, dB)</div>
+      <div class="fig"><canvas id="stftOrig" class="spec"></canvas><canvas class="marks" data-which="orig"></canvas><i></i><b></b></div>
+      <div class="wave-label">STFT · reconstruction (same dB scale as original)</div>
+      <div class="fig"><canvas id="stftRecon" class="spec"></canvas><canvas class="marks" data-which="recon"></canvas><i></i><b></b></div>
+    </div>
+    <div data-view="mel">
+      <div class="wave-label">Mel · original (128 bands, dB)</div>
+      <div class="fig"><canvas id="melOrig" class="spec"></canvas><canvas class="marks" data-which="orig"></canvas><i></i><b></b></div>
+      <div class="wave-label">Mel · reconstruction (same dB scale as original)</div>
+      <div class="fig"><canvas id="melRecon" class="spec"></canvas><canvas class="marks" data-which="recon"></canvas><i></i><b></b></div>
+    </div>
+    <div data-view="phon" style="display:none">
+      <div class="phonfig" data-which="orig">
+        <div class="wave-label">Phoneme probabilities · original</div>
+        <div class="fig" data-kind="phon"><canvas id="phonOrig" class="phonmap"></canvas><canvas class="marks" data-which="orig"></canvas><i></i><b></b></div>
+      </div>
+      <div class="phonfig" data-which="recon">
+        <div class="wave-label">Phoneme probabilities · reconstruction</div>
+        <div class="fig" data-kind="phon"><canvas id="phonRecon" class="phonmap"></canvas><canvas class="marks" data-which="recon"></canvas><i></i><b></b></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label class="meta"><input type="checkbox" id="phonRescale" checked> Ignore blank (rescale the rest to 100%)</label>
+        <button id="phonExport">Export probabilities (CSV)</button>
+      </div>
+      <div class="hint">Each row adds up the probabilities of related sounds; brighter means more likely. The grey bottom row is “blank”: bright there means the model heard no phoneme, so treat the rows above it with caution. The export has every 20 ms frame and all 392 symbols, not the groups.</div>
+    </div>
 
     <div class="row" style="margin-top:14px">
+      <button id="toStart" title="Move playhead to the start of the visible region">⏮</button>
       <button id="playOrig">▶ Original</button>
       <button id="playRecon" class="primary" disabled>▶ Reconstruction</button>
+      <button id="playBoth" disabled>▶ Both</button>
+      <select id="bothMode" aria-label="How to play both signals">
+        <option value="mix">Both: mixed</option>
+        <option value="split">Both: original left, reconstruction right</option>
+      </select>
+      <label class="meta" title="Plays the reconstruction at the same perceived loudness as the original. Figures always show true levels."><input type="checkbox" id="matchVol" checked> Match volume <span id="matchInfo"></span></label>
+      <label class="meta"><input type="checkbox" class="loopchk" checked> Loop</label>
+      <span class="meta" id="timeInfo" style="font-variant-numeric:tabular-nums"></span>
       <span class="meta" id="reconInfo"></span>
     </div>
+    <div class="row" id="grpPlay" style="margin-top:8px; display:none">
+      <button id="playGroups" disabled>▶ Groups</button>
+      <select id="grpSound" aria-label="Where the group sounds come from">
+        <option value="recon">Beatbox examples (from reconstruction)</option>
+        <option value="orig">Original examples</option>
+      </select>
+      <label class="meta" title="Gives each copy the loudness of the segment it replaces. Off: every segment is equally loud, so false starts are easy to hear."><input type="checkbox" id="grpFollow" checked> Follow loudness</label>
+      <label class="meta"><input type="checkbox" id="grpVsOrig"> Original in left ear, groups in right</label>
+    </div>
+
+    <div class="hint">Click or drag on any figure to move the playhead. Both signals share it, so you can switch between them, or play both, mid-playback. Loop repeats the visible region.</div>
 
     <h3 style="margin:18px 0 4px; font-size:13px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em">Codebook levels</h3>
     <table id="levels">
       <thead><tr><th>Keep</th><th>Level</th><th>Stride</th><th>Tokens</th><th>First codes</th></tr></thead>
       <tbody></tbody>
     </table>
-    <div class="hint">Toggle levels then press <b>Decode</b>. Level 0 is the coarsest (largest stride); the last is full base-rate. Decoding is instant — only the kept levels are re-summed and run through <code>decode_audio</code> (no re-encode).</div>
+    <div class="hint">Toggle levels then press <b>Decode</b>. Level 0 is the coarsest (largest stride); the last is full base-rate. Decoding is instant — only the kept levels are re-summed and run through <code>decode_audio</code> (no re-encode). Your selection is kept and applied to the next sound you encode.</div>
     <div class="row" style="margin-top:10px">
       <button id="decodeBtn" class="primary">Decode selected levels</button>
       <button id="selAll">All</button>
       <button id="selCoarse">Coarsest only</button>
+      <button id="selBeatbox" title="Drops the coarsest level, which turns rhythmic sounds into something like beatboxing">Beatbox (all but coarsest)</button>
     </div>
   </div>
 
-<script>
+<script type="module">
+import { computeSTFT, stftToMel, hzToMel, melToHz, stftToOffscreen, FFT_N, PLASMA, cmap } from './lib/stft.js';
+import { maskSTFT } from './lib/salience.js';
+import { lowPassActive } from './lib/eq.js';
+import { loudness } from './lib/loudness.js';
+import { onsetStrength, pickOnsets } from './lib/onsets.js';
+import { renderGroups } from './lib/groups.js';
+import { transcribe, phonemesAtOnsets, familyScores, frameEdge, scoresToCsv, FAMILY_NAMES } from './lib/phonemes.js';
+
 const SR = { '24khz': 24000, '32khz': 32000, '44khz': 44100 };
 
 const $ = (id) => document.getElementById(id);
 let worker, jobId = 0, pending = {};
-let audioMono = null;        // Float32 @ model SR
+let audioMono = null;        // whole loaded file, Float32 @ model SR
+let loadedFile = null;       // { buf, name }, kept so a model change can resample it
+let processed = null;        // audioMono after dereverb and EQ, or null when both are off
+let audioSR = 0;             // sample rate of audioMono
+let crop = { t0: 0, t1: 0, whole: true }; // part of the file to encode, seconds
 let encoded = null;          // { sampleRate, frameRate, origLen, nLevels, levels }
+let encodedSrc = null;       // the audio `encoded` came from (a slice of the file when a region was selected)
+let encodedFrom = null;      // { file, input, a, b }: samples a..b of `input` (`file`, or its processed copy)
 let reconBuf = null;         // last decoded Float32
 let playCtx = null;
+const levelOn = [true, true, true, true];  // latest level selection; survives new encodes and model changes
+let spec = { orig: null, recon: null };    // cached { stft, shown (masked), mel } per signal, for the current view
+let salient = null;                        // { orig, recon } from salience-worker, or null when off
+let dbRef = null;                          // whole-file dB ranges of the original; keeps colours stable across zooms
+let view = { t0: 0, t1: 0, f0: 0, f1: 0 }; // visible region: seconds and Hz
 
 // ---- worker plumbing ----
 function initWorker() {
@@ -151,6 +329,33 @@ function send(msg, transfer) {
   });
 }
 
+// One request at a time to a worker that answers { error } or a result, and may
+// send { progress } messages before that.
+function workerCall(url, { type = 'module', onProgress } = {}) {
+  let w = null;
+  return (msg) => new Promise((resolve, reject) => {
+    w ||= new Worker(url, { type });
+    w.onmessage = ({ data }) => data.progress ? onProgress?.(data.progress) : data.error ? reject(new Error(data.error)) : resolve(data);
+    w.onerror = (e) => { w = null; reject(new Error(e.message || 'worker failed to load')); };
+    w.postMessage(msg);
+  });
+}
+// Wraps an async step so calls made while it runs collapse into one re-run.
+// Each call resolves once the latest state has been processed; idle() waits
+// for work in progress without starting any.
+function latestOnly(step) {
+  let run = null, dirty = false;
+  const trigger = () => {
+    dirty = true;
+    run ||= (async () => {
+      try { while (dirty) { dirty = false; await step(); } } finally { run = null; }
+    })();
+    return run;
+  };
+  trigger.idle = () => run;
+  return trigger;
+}
+
 // ---- audio load / resample / play ----
 async function loadAudio(arrayBuf, targetSR) {
   const tmp = new (window.AudioContext || window.webkitAudioContext)();
@@ -165,26 +370,302 @@ async function loadAudio(arrayBuf, targetSR) {
   const rendered = await off.startRendering();
   return rendered.getChannelData(0).slice();
 }
-function play(float32, sr) {
-  if (playCtx) playCtx.close();
-  playCtx = new (window.AudioContext || window.webkitAudioContext)();
-  const buf = playCtx.createBuffer(1, float32.length, sr);
-  buf.getChannelData(0).set(float32);
-  const src = playCtx.createBufferSource();
-  src.buffer = buf; src.connect(playCtx.destination); src.start();
+
+// ---- transport: one playhead shared by both signals ----
+let playing = null;          // { which, src, from, t0, loop } while sounding; t0 = context time of sample 0
+let headPos = 0;             // seconds; authoritative while stopped
+
+const duration = () => encoded ? encodedSrc.length / encoded.sampleRate : 0;
+const clampPos = (t) => Math.max(0, Math.min(duration(), t));
+// subtract output latency so the line matches what is heard, not what is queued
+const currentPos = () => {
+  if (!playing) return headPos;
+  const { from, t0, loop } = playing;
+  const pos = Math.max(from, playCtx.currentTime - t0 - (playCtx.outputLatency || 0));
+  return loop ? wrap(pos, loop) : clampPos(pos);
+};
+let loopOn = true;           // shared by the results and the loader's selection preview
+// Position within a [start, end] loop after playing on past its end.
+const wrap = (pos, [start, end]) => pos < end ? pos : start + (pos - start) % (end - start);
+
+function drawHead() {
+  const pos = currentPos();
+  const frac = (pos - view.t0) / (view.t1 - view.t0 || 1);
+  document.querySelectorAll('#result .fig > i').forEach((h) => {
+    h.style.left = frac * 100 + '%';
+    h.style.display = frac >= 0 && frac <= 1 ? '' : 'none';
+  });
+  $('timeInfo').textContent = `${pos.toFixed(2)} / ${duration().toFixed(2)} s`;
+}
+function tick() {
+  if (!playing) return;
+  drawHead();
+  requestAnimationFrame(tick);
+}
+function syncTransport() {
+  $('playOrig').textContent = playing?.which === 'orig' ? '■ Stop original' : '▶ Original';
+  $('playRecon').textContent = playing?.which === 'recon' ? '■ Stop reconstruction' : '▶ Reconstruction';
+  $('playGroups').textContent = playing?.which === 'groups' ? '■ Stop groups' : '▶ Groups';
+  $('playBoth').textContent = playing?.which === 'both' ? '■ Stop both' : '▶ Both';
+  drawHead();
+}
+// Stops sounding and leaves the playhead where it is.
+function stop() {
+  segmentSrc?.stop();
+  segmentSrc = null;
+  if (playing) {
+    headPos = currentPos();
+    playing.src.onended = null;
+    playing.src.stop();
+    playing = null;
+  }
+  syncTransport();
+}
+// The audio behind a signal: salience-filtered when that is on.
+const heard = (which) => salient ? salient[which].audio : which === 'orig' ? encodedSrc : reconBuf;
+
+// Playback gains that bring the reconstruction to the original's loudness.
+// `trim` lowers both signals alike when the boost would otherwise clip.
+const MAX_MATCH_DB = 12;   // keeps a nearly empty reconstruction from being boosted into noise
+let measured = null;         // { orig, recon, db, trim } for the last pair measured
+function matchGains() {
+  const orig = heard('orig'), recon = heard('recon');
+  if (!encoded || !$('matchVol').checked || !orig || !recon) return { orig: 1, recon: 1, db: null };
+  if (measured?.orig !== orig || measured.recon !== recon) {
+    const diff = loudness(orig, encoded.sampleRate) - loudness(recon, encoded.sampleRate);
+    // near-silence on either side has no meaningful loudness: leave it alone
+    const db = Number.isFinite(diff) ? Math.max(-MAX_MATCH_DB, Math.min(MAX_MATCH_DB, diff)) : 0;
+    const peak = recon.reduce((m, v) => Math.max(m, Math.abs(v)), 0) * 10 ** (db / 20);
+    measured = { orig, recon, db, trim: db > 0 && peak > 1 ? 1 / peak : 1 };
+  }
+  const { db, trim } = measured;
+  return { orig: trim, recon: trim * 10 ** (db / 20), db };
+}
+function syncMatchInfo() {
+  const { db } = matchGains();
+  $('matchInfo').textContent = db === null ? '' : `(reconstruction ${db < 0 ? '−' : '+'}${Math.abs(db).toFixed(1)} dB)`;
 }
 
+// Channel data for a source. 'both' goes in one buffer, so the two stay sample-aligned.
+function channelsFor(which) {
+  const gains = matchGains();
+  const scaled = (x, g) => x && g !== 1 ? x.map((v) => v * g) : x;
+  const orig = scaled(heard('orig'), gains.orig), recon = scaled(heard('recon'), gains.recon);
+  if (which === 'orig') return [orig];
+  if (which === 'groups') {
+    const audio = groupAudio();
+    if (!audio) return null;
+    // matching the volume may push the copies into clipping: then lower everything alike
+    const gain = gains[$('grpSound').value];
+    const trim = Math.min(1, 1 / (gain * audio.reduce((m, v) => Math.max(m, Math.abs(v)), 1e-9)));
+    const copies = scaled(audio, gain * trim);
+    return $('grpVsOrig').checked ? [scaled(orig, trim), copies] : [copies];
+  }
+  if (!recon) return null;
+  if (which === 'recon') return [recon];
+  if ($('bothMode').value === 'split') return [orig, recon];
+  return [orig.map((v, i) => 0.5 * (v + (recon[i] || 0)))];
+}
+function play(which) {
+  stopPreview();
+  stop();
+  const channels = encoded && channelsFor(which);
+  if (!channels) return;
+  const loop = loopOn ? [view.t0, view.t1] : null;
+  const [first, last] = loop || [0, duration()];
+  if (headPos < first || headPos >= last - 0.01) headPos = view.t0;
+  playCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+  playCtx.resume();
+  const buf = playCtx.createBuffer(channels.length, channels[0].length, encoded.sampleRate);
+  channels.forEach((c, i) => buf.getChannelData(i).set(c));
+  const src = playCtx.createBufferSource();
+  src.buffer = buf; src.connect(playCtx.destination);
+  src.onended = () => { playing = null; headPos = view.t0; syncTransport(); };
+  if (loop) { src.loop = true; [src.loopStart, src.loopEnd] = loop; }
+  src.start(0, headPos);
+  playing = { which, src, loop, from: headPos, t0: playCtx.currentTime - headPos };
+  syncTransport();
+  requestAnimationFrame(tick);
+}
+// Plays one stretch of a signal once, at its matched volume, with 5 ms fades.
+let segmentSrc = null;
+function playSegment(which, { t, end }) {
+  stopPreview();
+  stop();
+  const sr = encoded.sampleRate, gain = matchGains()[which], fade = 0.005 * sr;
+  const part = heard(which).slice(Math.round(t * sr), Math.round(end * sr));
+  if (!part.length) return;
+  playCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+  playCtx.resume();
+  const buf = playCtx.createBuffer(1, part.length, sr);
+  buf.getChannelData(0).set(part.map((v, i) => v * gain * Math.min(1, i / fade, (part.length - 1 - i) / fade)));
+  segmentSrc = playCtx.createBufferSource();
+  segmentSrc.buffer = buf; segmentSrc.connect(playCtx.destination);
+  segmentSrc.start();
+  headPos = clampPos(t);     // show which one it is
+  drawHead();
+}
+const toggle = (which) => playing?.which === which ? stop() : play(which);
+function seek(t) {
+  const which = playing?.which;
+  stop();
+  headPos = clampPos(t);
+  if (which) play(which); else drawHead();
+}
+
+// ---- visible region ----
+const FULL = () => ({ t0: 0, t1: duration(), f0: 0, f1: encoded.sampleRate / 2 });
+const MIN_T = 0.02, MIN_F = 100;   // smallest zoom: 20 ms, 100 Hz
+
+// Orders the pair, clamps it to [0, max] and enforces a minimum span.
+function span(a, b, max, min) {
+  min = Math.min(min, max);
+  const lo = Math.max(0, Math.min(a, b, max - min));
+  return [lo, Math.min(max, Math.max(a, b, lo + min))];
+}
+function setView(v) {
+  if (!encoded) return;
+  moveView(v);
+  commitView();
+}
+// Changes the region without redrawing the figures.
+function moveView(v) {
+  const full = FULL();
+  const [t0, t1] = span(v.t0, v.t1, full.t1, MIN_T);
+  const [f0, f1] = span(v.f0, v.f1, full.f1, MIN_F);
+  if (t0 !== view.t0 || t1 !== view.t1) spec = { orig: null, recon: null };
+  view = { t0, t1, f0, f1 };
+}
+function commitView() {
+  clearTimeout(settle);
+  if (!playing && (headPos < view.t0 || headPos > view.t1)) headPos = view.t0;
+  syncRegionInputs();
+  drawFigures();
+  if (playing && loopOn) play(playing.which);   // loop the new region
+  drawHead();
+}
+
+// Zooming or panning with the wheel: stretch the drawn images straight away,
+// then redraw them in full detail once the gesture pauses.
+let settle = 0, drawnView = null;    // the region the figure bitmaps currently show
+function glideView(t0, t1) {
+  moveView({ ...view, t0, t1 });
+  const width = view.t1 - view.t0;
+  const scale = (drawnView.t1 - drawnView.t0) / width, shift = (drawnView.t0 - view.t0) / width * 100;
+  figureCanvases.forEach((c) => { c.style.transform = `translateX(${shift}%) scaleX(${scale})`; });
+  syncRegionInputs();
+  drawMarks();
+  drawHead();
+  clearTimeout(settle);
+  settle = setTimeout(() => { if (encoded) commitView(); }, 150);
+}
+const figureCanvases = document.querySelectorAll('#result .fig > canvas:not(.marks)');
+figureCanvases.forEach((c) => { c.style.transformOrigin = '0 0'; });
+document.querySelectorAll('#result .fig').forEach((fig) => fig.addEventListener('wheel', (e) => {
+  if (!encoded || !drawnView) return;
+  const width = view.t1 - view.t0, unit = e.deltaMode === 1 ? 16 : 1;
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault();
+    const r = fig.getBoundingClientRect(), x = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    const next = Math.max(MIN_T, Math.min(duration(), width * Math.exp(Math.max(-50, Math.min(50, e.deltaY * unit)) * 0.01)));
+    const t0 = Math.max(0, Math.min(duration() - next, view.t0 + x * (width - next)));
+    glideView(t0, t0 + next);
+    return;
+  }
+  const dx = (e.shiftKey && !e.deltaX ? e.deltaY : Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0) * unit;
+  if (!dx) return;                  // plain vertical scrolling still scrolls the page
+  e.preventDefault();
+  const t0 = Math.max(0, Math.min(duration() - width, view.t0 + dx / fig.clientWidth * width));
+  if (t0 !== view.t0) glideView(t0, t0 + width);
+}, { passive: false }));
+
+function syncRegionInputs() {
+  $('vT0').value = +view.t0.toFixed(3); $('vT1').value = +view.t1.toFixed(3);
+  $('vF0').value = Math.round(view.f0); $('vF1').value = Math.round(view.f1);
+}
+function setSelecting(on) {
+  $('result').classList.toggle('selecting', on);
+  $('selRegion').classList.toggle('active', on);
+  $('selRegion').setAttribute('aria-pressed', on);
+}
+
+// Vertical position (0 bottom .. 1 top) <-> Hz, for each spectrogram's own scale.
+const hzToPos = (hz, isMel) => isMel ? hzToMel(hz) / hzToMel(encoded.sampleRate / 2) : hz / (encoded.sampleRate / 2);
+const posToHz = (p, isMel) => isMel ? melToHz(p * hzToMel(encoded.sampleRate / 2)) : p * encoded.sampleRate / 2;
+
+// Dragging moves the playhead (playback pauses and resumes from the drop point),
+// or draws a zoom box in region mode / with Shift held.
+document.querySelectorAll('#result .fig').forEach((fig) => {
+  const kind = fig.dataset.kind || fig.parentElement.dataset.view, box = fig.querySelector('b');
+  let drag = null;
+  const at = (e) => {
+    const r = fig.getBoundingClientRect();
+    const unit = (v) => Math.max(0, Math.min(1, v));
+    return {
+      x: unit((e.clientX - r.left - fig.clientLeft) / fig.clientWidth),
+      y: unit((e.clientY - r.top - fig.clientTop) / fig.clientHeight),
+    };
+  };
+  const timeAt = (x) => view.t0 + x * (view.t1 - view.t0);
+  const hzAt = (y) => {
+    const isMel = kind === 'mel', lo = hzToPos(view.f0, isMel), hi = hzToPos(view.f1, isMel);
+    return posToHz(lo + (1 - y) * (hi - lo), isMel);
+  };
+  // A nearly flat box, or any box on a plot without a frequency axis, selects time only.
+  const timeOnly = (a, b) => (kind !== 'stft' && kind !== 'mel') || Math.abs(a.y - b.y) * fig.clientHeight < 6;
+
+  const move = (e) => {
+    const p = at(e);
+    if (!drag.from) { headPos = clampPos(timeAt(p.x)); drawHead(); return; }
+    drag.to = p;
+    const a = drag.from, flat = timeOnly(a, p);
+    box.style.display = 'block';
+    box.style.left = Math.min(a.x, p.x) * 100 + '%';
+    box.style.width = Math.abs(a.x - p.x) * 100 + '%';
+    box.style.top = flat ? 0 : Math.min(a.y, p.y) * 100 + '%';
+    box.style.height = flat ? '100%' : Math.abs(a.y - p.y) * 100 + '%';
+  };
+  const end = (e) => {
+    if (!drag) return;
+    const { from, to, resume } = drag;
+    drag = null;
+    box.style.display = 'none';
+    if (!from) { if (resume) play(resume); return; }
+    if (e.type !== 'pointerup' || !encoded || Math.abs(from.x - to.x) * fig.clientWidth < 6) return;
+    setSelecting(false);
+    const freq = timeOnly(from, to) ? view : { f0: hzAt(from.y), f1: hzAt(to.y) };
+    setView({ t0: timeAt(from.x), t1: timeAt(to.x), f0: freq.f0, f1: freq.f1 });
+  };
+  fig.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !encoded) return;
+    if (e.shiftKey || $('result').classList.contains('selecting')) {
+      drag = { from: at(e), to: at(e) };
+    } else {
+      drag = { resume: playing?.which };
+      stop();
+    }
+    fig.setPointerCapture(e.pointerId);
+    move(e);
+  });
+  fig.addEventListener('pointermove', (e) => { if (drag) move(e); });
+  fig.addEventListener('pointerup', end);
+  fig.addEventListener('pointercancel', end);
+});
+
 // ---- waveform draw ----
-function drawWave(canvas, data, color) {
+// Draws `seconds` of data starting at `t0`, both at sample rate `sr`.
+function drawWave(canvas, data, color, t0, seconds, sr, clear = true) {
   const ctx = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height, mid = H / 2;
-  ctx.clearRect(0, 0, W, H);
+  const first = t0 * sr, perPx = seconds * sr / W;
+  if (clear) ctx.clearRect(0, 0, W, H);
   ctx.strokeStyle = color;
   ctx.beginPath();
-  const step = Math.max(1, Math.floor(data.length / W));
   for (let x = 0; x < W; x++) {
     let min = 1, max = -1;
-    const start = x * step, end = Math.min(data.length, start + step);
+    // overlap neighbouring columns by a sample so deep zooms stay a connected line
+    const start = Math.floor(first + x * perPx);
+    const end = Math.min(data.length, Math.max(start + 1, Math.floor(first + (x + 1) * perPx)) + 1);
     for (let i = start; i < end; i++) { const v = data[i]; if (v < min) min = v; if (v > max) max = v; }
     ctx.moveTo(x + 0.5, mid - max * mid);
     ctx.lineTo(x + 0.5, mid - min * mid);
@@ -192,19 +673,641 @@ function drawWave(canvas, data, color) {
   ctx.stroke();
 }
 
+// ---- spectrograms ----
+const viewOn = (v) => document.querySelector(`.viewchk[data-view="${v}"]`).checked;
+
+// Round-numbered frequency labels inside the visible range.
+function freqTicks(isMel) {
+  const { f0, f1 } = view;
+  if (isMel) {
+    const octaves = [125, 250, 500, 1000, 2000, 4000, 8000, 16000].filter((hz) => hz > f0 && hz < f1);
+    if (octaves.length >= 3) return octaves.filter((hz) => hz >= 500 || f1 < 4000);
+  }
+  const raw = (f1 - f0) / 4, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 4, 5, 10].map((m) => m * mag).find((v) => v >= raw * 0.8);
+  const ticks = [];
+  for (let hz = Math.ceil(f0 / step) * step; hz < f1; hz += step) if (hz > 0) ticks.push(hz);
+  return ticks;
+}
+
+function drawSpec(canvas, data, ref, isMel) {
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.width = Math.round(canvas.clientWidth * dpr);
+  const H = canvas.height = Math.round(canvas.clientHeight * dpr);
+  const ctx = canvas.getContext('2d');
+  const lo = hzToPos(view.f0, isMel), hi = hzToPos(view.f1, isMel);
+  const yOf = (pos) => (hi - pos) / (hi - lo) * H;
+  // centre of row k, as a position: k / nBins for the STFT, (k + 1) / (nBins + 1) for mel
+  const pitch = isMel ? 1 / (data.nBins + 1) : 1 / data.nBins;
+  const bottom = (isMel ? pitch : 0) - pitch / 2, top = bottom + data.nBins * pitch;
+  // colour against the original's range so both signals are comparable
+  ctx.drawImage(stftToOffscreen({ ...data, dBmin: ref.dBmin, dBmax: ref.dBmax }, PLASMA),
+    -data.hop / 2 / data.length * W, yOf(top),
+    data.nFrames * data.hop / data.length * W, yOf(bottom) - yOf(top));
+
+  ctx.font = `${10 * dpr}px system-ui, sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = '#000'; ctx.shadowBlur = 3 * dpr;
+  ctx.fillStyle = '#fff';
+  for (const hz of freqTicks(isMel)) {
+    const y = yOf(hzToPos(hz, isMel));
+    if (y < 7 * dpr || y > H - 7 * dpr) continue;
+    ctx.fillRect(0, y, 5 * dpr, dpr);
+    ctx.fillText(hz < 1000 ? `${Math.round(hz)} Hz` : `${+(hz / 1000).toFixed(2)} kHz`, 8 * dpr, y);
+  }
+}
+
+// STFT of samples [a, b) in about 1600 columns, so zooming in gives finer time steps.
+function stftRange(samples, a, b) {
+  const length = b - a, hop = Math.max(16, Math.ceil(length / 1600));
+  // include half a window of context each side (zeros past the ends), so
+  // frame f is centred on sample a + f * hop
+  const from = a - FFT_N / 2;
+  const padded = new Float32Array(length + FFT_N);
+  padded.set(samples.subarray(Math.max(0, from), b + FFT_N / 2), Math.max(0, -from));
+  return { ...computeSTFT(padded, hop), hop, length };
+}
+const toMel = (stft) => ({ ...stftToMel(stft, encoded.sampleRate), hop: stft.hop, length: stft.length });
+
+// Analyses lazily, so hidden views cost nothing.
+function analyse(which, wantMel) {
+  const samples = which === 'orig' ? encodedSrc : reconBuf;
+  const s = spec[which] || (spec[which] = {});
+  if (!s.stft) {
+    const a = Math.floor(view.t0 * encoded.sampleRate);
+    s.stft = stftRange(samples, a, Math.min(samples.length, Math.ceil(view.t1 * encoded.sampleRate)));
+  }
+  if (!s.shown) {
+    const start = Math.floor(view.t0 * encoded.sampleRate);
+    s.shown = salient ? maskSTFT(s.stft, start, s.stft.hop, salient[which].mask) : s.stft;
+  }
+  if (wantMel && !s.mel) s.mel = toMel(s.shown);
+  return wantMel ? s.mel : s.shown;
+}
+function dbRange(isMel) {
+  if (!dbRef) {
+    const stft = stftRange(encodedSrc, 0, encodedSrc.length), mel = toMel(stft);
+    const range = ({ dBmin, dBmax }) => ({ dBmin, dBmax });
+    dbRef = { stft: range(stft), mel: range(mel) };
+  }
+  return isMel ? dbRef.mel : dbRef.stft;
+}
+
+function drawFigures() {
+  if (!encoded) return;
+  figureCanvases.forEach((c) => { c.style.transform = ''; });
+  drawnView = view;
+  drawGroupWave();      // may show or hide its figure, so before the marks
+  drawMarks();
+  const visible = [view.t0, view.t1 - view.t0, encoded.sampleRate];
+  drawWave($('waveOrig'), heard('orig'), '#5db0ff', ...visible);
+  if (reconBuf) drawWave($('waveRecon'), heard('recon'), '#ffcf5d', ...visible);
+  for (const kind of ['stft', 'mel']) {
+    if (!viewOn(kind)) continue;
+    const isMel = kind === 'mel', ref = dbRange(isMel);
+    drawSpec($(kind + 'Orig'), analyse('orig', isMel), ref, isMel);
+    if (reconBuf) drawSpec($(kind + 'Recon'), analyse('recon', isMel), ref, isMel);
+  }
+  drawPhonemeMaps();
+}
+
+// ---- onsets and phonemes ----
+let detected = { orig: null, recon: null };   // { audio, strength?, scores? } per signal, for exactly that audio
+const hearPhonemes = workerCall('phoneme-worker.js', {
+  type: 'classic', onProgress: (text) => { $('detectInfo').textContent = text; },
+});
+const findGroups = workerCall('groups-worker.js');
+const maxGroups = () => Math.max(2, Math.min(GROUP_COLORS.length, Math.round(+$('grpN').value) || 3));
+const groupsUseOnsets = () => $('grpChk').checked && $('grpFrom').value === 'onsets';
+// The settings a grouping depends on.
+const groupKey = () => [maxGroups(), ...(groupsUseOnsets() ? [+$('onsetSens').value] : [])].join();
+const GROUP_COLORS = ['#ff7a6b', '#5db0ff', '#b6e35a', '#c99bff', '#ffb84d', '#4fd6c0', '#ff8fc7', '#e8e27a',
+  '#8f9bff', '#5fd97a', '#d9a27a', '#e06be0', '#9fc7d9', '#c4b8a0', '#e05a7f', '#a8a8b8'];   // also the group limit
+const groupName = (g) => String.fromCharCode(65 + g);
+const wantsDetect = (which) => ['both', which].includes($('detectOn').value);
+
+async function resampleTo16k(samples, sr) {
+  const off = new OfflineAudioContext(1, Math.ceil(samples.length / sr * 16000), 16000);
+  const buf = off.createBuffer(1, samples.length, sr);
+  buf.getChannelData(0).set(samples);
+  const src = off.createBufferSource();
+  src.buffer = buf; src.connect(off.destination); src.start();
+  return (await off.startRendering()).getChannelData(0);
+}
+
+// Runs whatever analysis is switched on and missing. Works on the audio you
+// hear, so the salience filter applies here too.
+const updateDetection = latestOnly(async () => {
+  let failed = '';
+  drawGroupWave();
+  drawMarks();
+  drawPhonemeMaps();
+  showPhonemes();
+  showGroups();        // drop results that belong to earlier audio
+  for (const which of ['recon', 'orig']) {
+    const audio = encoded && heard(which);
+    if (!audio || !wantsDetect(which)) continue;
+    if (detected[which]?.audio !== audio) detected[which] = { audio };
+    const d = detected[which];
+    if (($('onsetChk').checked || groupsUseOnsets()) && !d.strength) d.strength = onsetStrength(audio, encoded.sampleRate);
+    if (($('phonChk').checked || $('grpChk').checked) && !d.scores) {
+      drawMarks();                    // onsets are instant; show them while the model runs
+      try {
+        d.scores = await hearPhonemes({ audio: await resampleTo16k(audio, encoded.sampleRate) });
+      } catch (err) {
+        failed = 'Phonemes failed: ' + err.message;
+      }
+    }
+    const key = groupKey();
+    if ($('grpChk').checked && d.scores && d.groups?.key !== key) {
+      const { probs, nFrames, vocab } = d.scores;
+      try {
+        const onsets = groupsUseOnsets() ? pickOnsets(d.strength, +$('onsetSens').value).map((o) => o.t) : null;
+        d.groups = { ...await findGroups({ probs, nFrames, vocab, maxGroups: maxGroups(), onsets }), key };
+      } catch (err) {
+        failed = 'Grouping failed: ' + err.message;
+      }
+    }
+  }
+  $('detectInfo').textContent = failed;
+  groupSoundChanged();
+  drawMarks();
+  drawPhonemeMaps();
+  showPhonemes();
+  showGroups();
+});
+// Current events for a signal; empty when off, or while the audio has moved on.
+function eventsFor(which) {
+  const d = detected[which], none = { onsets: [], phonemes: [] };
+  if (!encoded || !d || !wantsDetect(which) || d.audio !== heard(which)) return none;
+  const onsets = $('onsetChk').checked && d.strength ? pickOnsets(d.strength, +$('onsetSens').value) : [];
+  const phonemes = !$('phonChk').checked || !d.scores ? []
+    : $('onsetChk').checked ? phonemesAtOnsets(d.scores, onsets) : transcribe(d.scores);
+  return { onsets, phonemes };
+}
+const UNSURE = 0.1;   // the score is shared among almost 400 symbols, so 0.2 is already a clear winner
+
+// Finished groups for exactly the audio and settings now in use, or null.
+function freshGroups(which) {
+  const d = detected[which];
+  return encoded && $('grpChk').checked && wantsDetect(which) && d?.audio === heard(which)
+    && d.groups?.key === groupKey() ? d.groups : null;
+}
+// The clip rebuilt from its groups, or null. When both signals are analysed,
+// the reconstruction's groups are used.
+const groupedSignal = () => ['recon', 'orig'].find(freshGroups);
+let rebuilt = null;     // last result and what it was made from
+function groupAudio() {
+  const which = groupedSignal();
+  if (!which) return null;
+  const from = { found: freshGroups(which), sound: heard($('grpSound').value), levels: heard(which), follow: $('grpFollow').checked };
+  if (!from.sound) return null;
+  if (!rebuilt || Object.keys(from).some((k) => from[k] !== rebuilt[k])) {
+    rebuilt = { ...from, audio: renderGroups(from.found, { ...from, sampleRate: encoded.sampleRate }) };
+  }
+  return rebuilt.audio;
+}
+function drawGroupWave() {
+  const audio = groupAudio();
+  $('grpPlay').style.display = $('grpChk').checked ? '' : 'none';
+  $('playGroups').disabled = !audio;
+  $('grpFig').style.display = audio ? '' : 'none';
+  if (audio) drawWave($('waveGroups'), audio, '#b6e35a', view.t0, view.t1 - view.t0, encoded.sampleRate);
+}
+function groupSoundChanged() {
+  drawGroupWave();
+  if (playing?.which === 'groups') play('groups');
+}
+
+// A lettered strip along the bottom, plus a tint where it can't be mistaken
+// for data (waveforms) or a boundary line where it could.
+const GROUP_STRIP = 15;
+function drawGroups(ctx, segments, x, W, H, dpr, tint) {
+  const strip = GROUP_STRIP * dpr;
+  ctx.font = `700 ${11 * dpr}px system-ui, sans-serif`;
+  ctx.textBaseline = 'middle';
+  for (const { t, end, group } of segments) {
+    if (end < view.t0 || t > view.t1) continue;
+    const left = x(t), wide = x(end) - left, name = groupName(group);
+    ctx.fillStyle = GROUP_COLORS[group];
+    ctx.globalAlpha = tint ? 0.14 : 0.6;
+    ctx.fillRect(left, 0, tint ? wide : dpr, H - strip);
+    ctx.globalAlpha = 0.9;
+    ctx.fillRect(left, H - strip, Math.max(dpr, wide - dpr), strip);
+    ctx.globalAlpha = 1;
+    // keep the letter visible when the segment starts left of the view
+    const at = Math.max(0, left) + 3 * dpr;
+    if (at + ctx.measureText(name).width + 2 * dpr > left + wide) continue;
+    ctx.fillStyle = '#0b0e13';
+    ctx.fillText(name, at, H - strip / 2);
+  }
+}
+// The letter sequence, and one button per group that plays its most typical segment.
+function showGroups() {
+  $('grpText').replaceChildren(...['orig', 'recon'].flatMap((which) => {
+    const found = freshGroups(which);
+    if (!found) return [];
+    const line = document.createElement('div'), label = document.createElement('span');
+    line.className = 'phon';
+    label.className = 'meta';
+    label.textContent = `${which === 'orig' ? 'Original' : 'Reconstruction'} · ${found.segments.length} segments: `;
+    line.append(label);
+    for (const { t, end, group } of found.segments) {
+      const el = document.createElement('span');
+      el.textContent = groupName(group);
+      el.style.color = GROUP_COLORS[group];
+      el.title = `${t.toFixed(2)}–${end.toFixed(2)} s`;
+      line.append(el, ' ');
+    }
+    const row = document.createElement('div');
+    found.groups.forEach(({ symbols, count, example }, g) => {
+      const b = document.createElement('button');
+      b.textContent = `▶ ${groupName(g)}  ${symbols.join('→')}  ×${count}`;
+      b.style.color = GROUP_COLORS[g];
+      b.title = 'Play the most typical example of this group';
+      b.addEventListener('click', () => playSegment(which, found.segments[example]));
+      row.append(b);
+    });
+    line.append(row);
+    return [line];
+  }));
+}
+
+// Onset lines, group bands and phoneme labels, on their own layer over every figure.
+function drawMarks() {
+  if (!encoded) return;
+  const events = { orig: eventsFor('orig'), recon: eventsFor('recon') };
+  const dpr = window.devicePixelRatio || 1;
+  document.querySelectorAll('#result canvas.marks').forEach((canvas) => {
+    if (!canvas.clientWidth) return;
+    const W = canvas.width = Math.round(canvas.clientWidth * dpr);
+    const H = canvas.height = Math.round(canvas.clientHeight * dpr);
+    const ctx = canvas.getContext('2d');
+    const x = (t) => (t - view.t0) / (view.t1 - view.t0) * W;
+    const which = canvas.dataset.which === 'groups' ? groupedSignal() : canvas.dataset.which;
+    const { onsets, phonemes } = events[canvas.dataset.which] || { onsets: [], phonemes: [] };
+    drawGroups(ctx, freshGroups(which)?.segments || [], x, W, H, dpr, !!canvas.closest('[data-view=wave]'));
+    for (const { t, strength } of onsets) {
+      if (t < view.t0 || t > view.t1) continue;
+      ctx.fillStyle = `rgba(255,255,255,${0.35 + 0.55 * strength})`;
+      ctx.fillRect(Math.round(x(t)), 0, dpr, H);
+    }
+    ctx.font = `600 ${12 * dpr}px system-ui, sans-serif`;
+    ctx.textBaseline = 'middle';
+    let free = -Infinity;             // right edge of the last label, to avoid overlaps
+    for (const { t, end, symbol, confidence, vowel } of phonemes) {
+      if (end < view.t0 || t > view.t1) continue;
+      const left = x(t), pad = 3 * dpr, high = 16 * dpr, wide = ctx.measureText(symbol).width + 2 * pad;
+      ctx.globalAlpha = confidence < UNSURE ? 0.55 : 1;
+      ctx.fillStyle = vowel ? '#ffcf5d' : '#7fe3d4';
+      ctx.fillRect(left, 0, Math.max(dpr, x(end) - left - dpr), 2 * dpr);
+      if (left < free) continue;      // zoom in to see the ones left out
+      ctx.fillStyle = '#0b0e13';
+      ctx.fillRect(left, 2 * dpr, wide, high);
+      ctx.fillStyle = vowel ? '#ffcf5d' : '#7fe3d4';
+      ctx.fillText(symbol, left + pad, 2 * dpr + high / 2);
+      free = left + wide + dpr;
+    }
+    ctx.globalAlpha = 1;
+  });
+}
+// Finished scores for exactly the audio now shown, or null.
+function freshScores(which) {
+  const d = detected[which];
+  return encoded && $('phonChk').checked && wantsDetect(which) && d?.audio === heard(which) ? d.scores || null : null;
+}
+function drawPhonemeMaps() {
+  if (!encoded || !$('phonChk').checked || !viewOn('phon')) return;
+  const rescale = $('phonRescale').checked, dpr = window.devicePixelRatio || 1;
+  for (const which of ['orig', 'recon']) {
+    const canvas = $(which === 'orig' ? 'phonOrig' : 'phonRecon'), scores = freshScores(which);
+    if (!canvas.clientWidth) continue;
+    const W = canvas.width = Math.round(canvas.clientWidth * dpr);
+    const H = canvas.height = Math.round(canvas.clientHeight * dpr);
+    if (!scores?.nFrames) continue;
+    const { sums, blank, nFrames, rows } = scores.families ||= familyScores(scores);
+
+    // one pixel per frame and row, blank last, then stretched into place
+    const img = new ImageData(nFrames, rows + 1);
+    for (let f = 0; f < nFrames; f++) {
+      const total = rescale ? Math.max(1e-9, 1 - blank[f]) : 1;
+      for (let r = 0; r <= rows; r++) {
+        const rgb = r < rows ? cmap(Math.sqrt(sums[f * rows + r] / total), PLASMA) : Array(3).fill(20 + 150 * blank[f]);
+        img.data.set([...rgb, 255], (r * nFrames + f) * 4);
+      }
+    }
+    const off = document.createElement('canvas');
+    off.width = nFrames; off.height = rows + 1;
+    off.getContext('2d').putImageData(img, 0, 0);
+
+    const ctx = canvas.getContext('2d'), x = (t) => (t - view.t0) / (view.t1 - view.t0) * W;
+    const top = 20 * dpr;   // leave room for the phoneme labels, and below for the group letters
+    const high = H - top - (freshGroups(which) ? GROUP_STRIP * dpr : 0), row = high / (rows + 1);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(off, x(frameEdge(0)), top, x(frameEdge(nFrames)) - x(frameEdge(0)), high);
+    ctx.font = `${10 * dpr}px system-ui, sans-serif`;
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = '#000'; ctx.shadowBlur = 3 * dpr;
+    ctx.fillStyle = '#fff';
+    [...FAMILY_NAMES, 'blank'].forEach((name, r) => ctx.fillText(name, 5 * dpr, top + (r + 0.5) * row));
+  }
+}
+function exportScores() {
+  for (const which of ['orig', 'recon']) {
+    const scores = freshScores(which);
+    if (!scores) continue;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([scoresToCsv(scores)], { type: 'text/csv' }));
+    a.download = `${encoded.fileName}_${which === 'orig' ? 'original' : 'reconstruction'}_phoneme_probabilities.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+}
+function showPhonemes() {
+  $('phonExport').disabled = !freshScores('orig') && !freshScores('recon');
+  $('phonText').replaceChildren(...['orig', 'recon'].flatMap((which) => {
+    // only finished results for the current audio, so "0" always means none found
+    const d = detected[which], fresh = encoded && wantsDetect(which) && d?.audio === heard(which);
+    const hasOnsets = fresh && $('onsetChk').checked && d.strength, hasPhonemes = fresh && $('phonChk').checked && d.scores;
+    if (!hasOnsets && !hasPhonemes) return [];
+    const { onsets, phonemes } = eventsFor(which);
+    const line = document.createElement('div');
+    line.className = 'phon';
+    const label = document.createElement('span');
+    label.className = 'meta';
+    label.textContent = (which === 'orig' ? 'Original' : 'Reconstruction') +
+      (hasOnsets ? ` · ${onsets.length} onsets` : '') +
+      (hasPhonemes ? ` · ${phonemes.length} phonemes: ` : '');
+    line.append(label);
+    for (const { t, symbol, confidence, vowel } of phonemes) {
+      const el = document.createElement('span');
+      el.textContent = symbol;
+      el.className = (vowel ? 'v' : 'c') + (confidence < UNSURE ? ' unsure' : '');
+      el.title = `${t.toFixed(3)} s, ${Math.round(confidence * 100)}%`;
+      line.append(el, ' ');
+    }
+    return [line];
+  }));
+}
+function detectChanged() {
+  $('onsetOpts').style.display = $('onsetChk').checked || groupsUseOnsets() ? '' : 'none';
+  $('grpOpts').style.display = $('grpChk').checked ? '' : 'none';
+  syncViews();
+  showPhonemes();
+  showGroups();
+  updateDetection();
+}
+
+// ---- salience ----
+// Slider value is the threshold in dB; further right is always stricter.
+const SAL = {
+  contrast: { min: 3, max: 30, value: 12, text: (v) => `keep ≥ ${v} dB above surroundings` },
+  level: { min: -80, max: -5, value: -40, text: (v) => `keep down to ${v} dB from the original's peak` },
+};
+const filterSalient = workerCall('salience-worker.js');
+// Brings `salient` up to date.
+const updateSalience = latestOnly(async () => {
+  const method = $('salMethod').value, orig = encodedSrc, recon = reconBuf;
+  let next = null;
+  if (method !== 'off' && encoded && recon) {
+    try {
+      next = await filterSalient({ orig, recon, sampleRate: encoded.sampleRate, method, threshold: +$('salThr').value });
+    } catch (err) {
+      setStatus('Salience filter failed: ' + err.message, true);
+    }
+    if (orig !== encodedSrc || recon !== reconBuf) return;  // a newer sound is on its way
+  }
+  salient = next;
+  for (const s of Object.values(spec)) if (s) s.shown = s.mel = null;
+});
+function syncSalInfo() {
+  syncMatchInfo();   // the filter changes how loud each signal is
+  const cfg = SAL[$('salMethod').value];
+  $('salThr').style.display = cfg ? '' : 'none';
+  const pct = (r) => Math.round(r.kept * 100) + '%';
+  $('salInfo').textContent = !cfg ? '' : cfg.text($('salThr').value) +
+    (salient ? ` · energy kept: original ${pct(salient.orig)}, reconstruction ${pct(salient.recon)}` : '');
+}
+async function salienceChanged() {
+  syncSalInfo();
+  await updateSalience();
+  if (!encoded) return;
+  syncSalInfo();
+  drawFigures();
+  updateDetection();
+  if (playing && playing.which !== 'groups') play(playing.which);   // groups are swapped once found
+}
+
+function syncViews() {
+  document.querySelectorAll('div[data-view]').forEach((d) => {
+    const on = viewOn(d.dataset.view) && (d.dataset.view !== 'phon' || $('phonChk').checked);
+    d.style.display = on ? '' : 'none';
+  });
+  document.querySelectorAll('.phonfig').forEach((d) => { d.style.display = wantsDetect(d.dataset.which) ? '' : 'none'; });
+  drawFigures();
+}
+
 // ---- UI flow ----
 function setStatus(t, bad) { $('status').textContent = t; $('status').style.color = bad ? 'var(--bad)' : 'var(--muted)'; }
 
-async function handleFile(arrayBuf, name) {
-  const model = $('model').value;
+let loadId = 0;
+async function handleFile(arrayBuf, name, keepCrop = false) {
+  const model = $('model').value, id = ++loadId, previous = loadedFile;
+  loadedFile = { buf: arrayBuf, name };   // set early so a model change mid-load restarts this file
   setStatus(`Decoding & resampling “${name}” to ${SR[model]} Hz…`);
   try {
-    audioMono = await loadAudio(arrayBuf, SR[model]);
+    const mono = await loadAudio(arrayBuf, SR[model]);
+    if (id !== loadId) return;   // superseded by a newer file or model
+    stopPreview();
+    audioMono = mono;
+    processed = null;
+    audioSR = SR[model];
     $('encodeBtn').disabled = false;
-    setStatus(`Loaded ${(audioMono.length / SR[model]).toFixed(2)} s @ ${SR[model]} Hz. Press Encode.`);
+    $('loader').style.display = '';
+    $('srcLabel').textContent = `${name} · ${fileDur().toFixed(2)} s @ ${SR[model]} Hz`;
+    drawSource();
+    setCrop(...(keepCrop ? [crop.t0, crop.t1] : [0, fileDur()]));
+    setStatus(`Loaded ${fileDur().toFixed(2)} s @ ${SR[model]} Hz. Press Encode.`);
+    await updateSource();
   } catch (err) {
+    if (id !== loadId) return;
+    loadedFile = previous;
     setStatus('Could not decode audio: ' + err.message, true);
   }
+}
+
+// ---- source processing before encoding: dereverb, then low-pass ----
+const sourceFx = workerCall('source-fx-worker.js');
+const source = () => processed || audioMono;   // what gets encoded
+const kHz = (hz) => hz < 1000 ? `${Math.round(hz)} Hz` : `${(hz / 1000).toFixed(hz < 10000 ? 2 : 1)} kHz`;
+
+// The cutoff slider is logarithmic, 100 Hz to 20 kHz.
+const CUT_LO = 100, CUT_HI = 20000;
+const cutoffHz = () => CUT_LO * (CUT_HI / CUT_LO) ** +$('lpCut').value;
+$('lpCut').value = Math.log(8000 / CUT_LO) / Math.log(CUT_HI / CUT_LO);
+
+// Current settings; null for a stage that is off or would do nothing.
+function fxSettings() {
+  const amount = +$('drvAmt').value / 100, cutoff = cutoffHz();
+  return {
+    dereverb: $('drvMode').value !== 'off' && amount > 0 ? { rt60: +$('drvRt').value, amount } : null,
+    lowpass: $('lpMode').value !== 'off' && lowPassActive(cutoff, audioSR) ? { cutoff, slope: +$('lpMode').value } : null,
+  };
+}
+let dereverbed = null;   // { samples, key, audio }: last dereverb result, so moving the cutoff doesn't redo it
+let appliedFx = {};      // the settings behind `processed`
+
+const updateSource = latestOnly(async () => {
+  const samples = audioMono, fx = fxSettings();
+  let next = samples;
+  if (samples) {
+    try {
+      if (fx.dereverb) {
+        const key = JSON.stringify(fx.dereverb);
+        if (dereverbed?.samples !== samples || dereverbed.key !== key) {
+          const { audio } = await sourceFx({ op: 'dereverb', samples, sampleRate: audioSR, params: fx.dereverb });
+          dereverbed = { samples, key, audio };
+        }
+        next = dereverbed.audio;
+      }
+      if (fx.lowpass) next = (await sourceFx({ op: 'lowpass', samples: next, sampleRate: audioSR, params: fx.lowpass })).audio;
+    } catch (err) {
+      setStatus('Source processing failed: ' + err.message, true);
+      next = samples;
+    }
+    if (samples !== audioMono) return;   // a newer file is loading; it triggers its own run
+  }
+  processed = next === samples ? null : next;
+  appliedFx = processed ? fx : {};
+  if (!audioMono) return;
+  drawSource();
+  syncFxLabels();   // whether the cutoff has any effect depends on the sample rate
+  if (preview) playPreview(previewPos());
+});
+function drawSource() {
+  const args = [0, fileDur(), audioSR];
+  drawWave($('waveSrc'), audioMono, processed ? '#33506e' : '#5db0ff', ...args);
+  if (processed) drawWave($('waveSrc'), processed, '#5db0ff', ...args, false);
+}
+function syncFxLabels() {
+  const show = (id, on) => { $(id).style.display = on ? '' : 'none'; };
+  const drv = $('drvMode').value !== 'off', lp = $('lpMode').value !== 'off';
+  show('drvOpts', drv); show('drvHint', drv); show('lpOpts', lp);
+  show('fxHint', drv || lp); show('srcHear', drv || lp);
+  $('drvRtVal').textContent = (+$('drvRt').value).toFixed(1) + ' s';
+  $('drvAmtVal').textContent = $('drvAmt').value + '%';
+  $('lpCutVal').textContent = kHz(cutoffHz()) +
+    (audioSR && !lowPassActive(cutoffHz(), audioSR) ? ` (no effect: the model only reaches ${kHz(audioSR / 2)})` : '');
+}
+function fxChanged() {
+  syncFxLabels();
+  if (audioMono) setStatus('Source processing changed — press Encode to apply.');
+  updateSource();
+}
+function fxText({ dereverb, lowpass }) {
+  return (dereverb ? ` · dereverb ${dereverb.rt60.toFixed(1)} s, ${Math.round(dereverb.amount * 100)}%` : '') +
+    (lowpass ? ` · low-pass ${kHz(lowpass.cutoff)}, ${lowpass.slope} dB/oct` : '');
+}
+
+// ---- region to encode ----
+const MIN_CROP = 0.1;   // seconds
+const fileDur = () => audioMono ? audioMono.length / audioSR : 0;
+const isWhole = () => crop.whole;
+let preview = null;     // { src, t0, from } while the selection is playing
+
+function setCrop(a, b) {
+  if (!audioMono) return;
+  stopPreview();
+  const [t0, t1] = span(a, b, fileDur(), MIN_CROP);
+  crop = { t0, t1, whole: t0 === 0 && t1 > fileDur() - 0.001 };
+  const box = $('srcFig').querySelector('b');
+  box.style.left = t0 / fileDur() * 100 + '%';
+  box.style.width = (t1 - t0) / fileDur() * 100 + '%';
+  $('cT0').value = +t0.toFixed(3); $('cT1').value = +t1.toFixed(3);
+  setStatus(`${isWhole() ? 'Whole file' : `Region ${t0.toFixed(2)}–${t1.toFixed(2)} s`} selected (${(t1 - t0).toFixed(2)} s). Press Encode.`);
+}
+function cropSamples() {
+  return isWhole() ? [0, audioMono.length] : [Math.round(crop.t0 * audioSR), Math.min(audioMono.length, Math.round(crop.t1 * audioSR))];
+}
+
+function stopPreview() {
+  if (!preview) return;
+  preview.src.onended = null;
+  preview.src.stop();
+  endPreview();
+}
+function endPreview() {
+  preview = null;
+  $('cropPlay').textContent = '▶ Selection';
+  $('srcFig').querySelector('i').style.display = 'none';
+}
+// Seconds into the selection.
+const previewPos = () => {
+  const pos = Math.max(preview.from, playCtx.currentTime - preview.t0 - (playCtx.outputLatency || 0));
+  return preview.src.loop ? wrap(pos, [0, preview.src.buffer.duration]) : pos;
+};
+function previewSamples(a, b) {
+  const raw = audioMono.subarray(a, b), hear = $('srcHear').style.display === 'none' ? 'orig' : $('srcHear').value;
+  if (hear === 'orig') return raw;
+  if (hear === 'processed') return source().subarray(a, b);
+  return processed ? raw.map((v, i) => v - processed[a + i]) : new Float32Array(b - a);
+}
+function playPreview(from = 0) {
+  if (!audioMono) return;
+  stopPreview();
+  stop();
+  playCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+  playCtx.resume();
+  const [a, b] = cropSamples();
+  const buf = playCtx.createBuffer(1, b - a, audioSR);
+  buf.getChannelData(0).set(previewSamples(a, b));
+  const src = playCtx.createBufferSource();
+  src.buffer = buf; src.connect(playCtx.destination);
+  src.onended = endPreview;
+  src.loop = loopOn;
+  src.start(0, from);
+  const mine = preview = { src, from, t0: playCtx.currentTime - from };
+  $('cropPlay').textContent = '■ Stop selection';
+  const head = $('srcFig').querySelector('i');
+  head.style.display = 'block';
+  const step = () => {
+    if (preview !== mine) return;
+    const t = crop.t0 + previewPos();
+    head.style.left = Math.min(crop.t1, t) / fileDur() * 100 + '%';
+    requestAnimationFrame(step);
+  };
+  step();
+}
+
+{
+  const fig = $('srcFig');
+  let anchor = null, startX = 0, moved = false;
+  const timeAt = (e) => {
+    const r = fig.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (e.clientX - r.left - fig.clientLeft) / fig.clientWidth)) * fileDur();
+  };
+  // Grabbing within 8 px of an edge moves that edge; anywhere else starts a new region.
+  const edgeAt = (t) => {
+    const near = 8 / fig.clientWidth * fileDur();
+    const d0 = Math.abs(t - crop.t0), d1 = Math.abs(t - crop.t1);
+    return Math.min(d0, d1) > near ? null : d0 < d1 ? 't0' : 't1';
+  };
+  fig.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !audioMono) return;
+    const t = timeAt(e), edge = edgeAt(t);
+    anchor = edge === 't0' ? crop.t1 : edge === 't1' ? crop.t0 : t;
+    startX = e.clientX; moved = false;
+    fig.setPointerCapture(e.pointerId);
+  });
+  fig.addEventListener('pointermove', (e) => {
+    if (anchor === null) { fig.style.cursor = audioMono && edgeAt(timeAt(e)) ? 'ew-resize' : ''; return; }
+    if (!moved && Math.abs(e.clientX - startX) < 4) return;   // a plain click changes nothing
+    moved = true;
+    setCrop(anchor, timeAt(e));
+  });
+  const end = () => { anchor = null; };
+  fig.addEventListener('pointerup', end);
+  fig.addEventListener('pointercancel', end);
 }
 
 function chunkConfig() {
@@ -217,15 +1320,38 @@ function chunkConfig() {
 
 async function doEncode() {
   if (!audioMono) return;
-  const model = $('model').value;
   $('encodeBtn').disabled = true;
+  await updateSource.idle();     // let source processing in progress finish
+  if (!audioMono) return;     // the model changed meanwhile; loading re-enables the button
+  const model = $('model').value;
   // worker may transfer-consume the buffer, so send a copy
-  const copy = audioMono.slice();
+  const [a, b] = cropSamples(), from = { file: audioMono, input: source(), a, b };
+  const sameRegion = encodedFrom && ['file', 'a', 'b'].every((k) => encodedFrom[k] === from[k]);
+  const sourceFxText = fxText(appliedFx);
+  const fileName = loadedFile.name.replace(/\.[^.]+$/, '');
+  const input = sameRegion && encodedFrom.input === from.input ? encodedSrc : from.input.slice(a, b);
+  const regionText = isWhole() ? '' : ` · file region ${crop.t0.toFixed(2)}–${crop.t1.toFixed(2)} s`;
+  const copy = input.slice();
   const info = await send({ type: 'encode', audio: copy, model, chunk: chunkConfig() }, [copy.buffer]);
+  stop();
   encoded = info;
+  encoded.fileName = fileName;
+  encoded.sourceText = regionText + sourceFxText;
+  if (input !== encodedSrc) {
+    encodedSrc = input;
+    encodedFrom = from;
+    dbRef = null;
+    if (!sameRegion) view = FULL();   // the same stretch of the same file keeps the zoom
+  }
+  headPos = view.t0;
+  syncRegionInputs();
+  reconBuf = null;
+  salient = null;
+  spec = { orig: null, recon: null };
   renderEncoded();
+  showPhonemes();
   $('encodeBtn').disabled = false;
-  await doDecode(); // immediately decode all levels
+  await doDecode(); // immediately decode with the current level selection
 }
 
 function renderEncoded() {
@@ -234,33 +1360,38 @@ function renderEncoded() {
   const dur = encoded.origLen / encoded.sampleRate;
   const ch = encoded.chunking;
   const chTxt = ch.mode === 'whole'
-    ? 'whole file'
+    ? 'one pass'
     : `${ch.nChunks} chunks of ${(ch.chunkSamples / encoded.sampleRate).toFixed(2)}s` +
       (ch.olaSamples ? `, OLA ${(ch.olaSamples / encoded.sampleRate).toFixed(2)}s` : ', no OLA');
   $('metaLine').textContent =
     `${encoded.model} · ${encoded.sampleRate} Hz · base ${encoded.frameRate.toFixed(3)} Hz · ` +
     `${encoded.nLevels} levels · ${totalTokens} tokens for ${dur.toFixed(2)} s ` +
-    `(${(totalTokens / dur).toFixed(1)} tok/s) · ${chTxt}`;
-  drawWave($('waveOrig'), audioMono, '#5db0ff');
+    `(${(totalTokens / dur).toFixed(1)} tok/s) · ${chTxt}${encoded.sourceText}`;
 
   const tb = $('levels').querySelector('tbody');
   tb.innerHTML = '';
   encoded.levels.forEach((l) => {
     const tr = document.createElement('tr');
     tr.innerHTML =
-      `<td><input type="checkbox" class="lvchk" data-i="${l.index}" checked></td>` +
+      `<td><input type="checkbox" class="lvchk" data-i="${l.index}"${levelOn[l.index] ? ' checked' : ''}></td>` +
       `<td>L${l.index}${l.index === 0 ? ' (coarsest)' : (l.index === encoded.nLevels - 1 ? ' (finest)' : '')}</td>` +
       `<td>×${l.stride}</td><td>${l.T}</td>` +
       `<td class="preview">${l.preview.join(' ')}…</td>`;
     tb.appendChild(tr);
   });
-  $('playRecon').disabled = true;
+  $('playRecon').disabled = $('playBoth').disabled = true;
+  syncTransport();
+}
+
+// Buttons set every level, including ones the current model lacks.
+function selectLevels(fn) {
+  levelOn.forEach((_, i) => { levelOn[i] = fn(i); });
+  document.querySelectorAll('.lvchk').forEach((c) => { c.checked = levelOn[+c.dataset.i]; });
+  doDecode();
 }
 
 function keepMask() {
-  const mask = new Array(encoded.nLevels).fill(false);
-  document.querySelectorAll('.lvchk').forEach((c) => { mask[+c.dataset.i] = c.checked; });
-  return mask;
+  return encoded.levels.map((l) => levelOn[l.index]);
 }
 
 async function doDecode() {
@@ -269,11 +1400,16 @@ async function doDecode() {
   const keep = keepMask();
   const res = await send({ type: 'decode', keep });
   reconBuf = res.decoded;
-  drawWave($('waveRecon'), reconBuf, '#ffcf5d');
+  await updateSalience();
+  spec.recon = null;
+  syncSalInfo();
+  drawFigures();
   const kept = keep.map((k, i) => k ? i : null).filter((x) => x !== null);
   $('reconInfo').textContent = 'levels kept: ' + (kept.length ? kept.map((i) => 'L' + i).join(', ') : 'none (silence)');
-  $('playRecon').disabled = false;
+  $('playRecon').disabled = $('playBoth').disabled = false;
+  if (['recon', 'both'].includes(playing?.which)) play(playing.which);  // swap in the new decode at the same position; groups follow once found
   $('decodeBtn').disabled = false;
+  updateDetection();
 }
 
 // ---- events ----
@@ -289,9 +1425,11 @@ $('useTest').addEventListener('click', async () => {
   } catch (err) { setStatus('Could not fetch test file: ' + err.message, true); }
 });
 $('model').addEventListener('change', () => {
-  // model SR changed → require re-load + re-encode
-  if (audioMono) setStatus('Model changed — reload the file (sample rate differs).');
-  audioMono = null; encoded = null; $('encodeBtn').disabled = true; $('result').style.display = 'none';
+  stop();
+  stopPreview();
+  audioMono = processed = null; encoded = null; $('encodeBtn').disabled = true; $('result').style.display = 'none';
+  // the sample rate differs per model, so resample the loaded file; the region is in seconds and carries over
+  if (loadedFile) handleFile(loadedFile.buf, loadedFile.name, !isWhole());
 });
 // processing controls
 function syncProcUI() {
@@ -306,14 +1444,59 @@ function procChanged() {
 ['procMode', 'olaChk', 'chunkSec', 'olaSec'].forEach((id) =>
   $(id).addEventListener('change', procChanged));
 
+$('cropPlay').addEventListener('click', () => preview ? stopPreview() : playPreview());
+['drvMode', 'drvRt', 'drvAmt', 'lpMode', 'lpCut'].forEach((id) => $(id).addEventListener('input', fxChanged));
+$('srcHear').addEventListener('change', () => { if (preview) playPreview(previewPos()); });
+$('cropAll').addEventListener('click', () => setCrop(0, fileDur()));
+['cT0', 'cT1'].forEach((id) => $(id).addEventListener('change', () => {
+  const num = (el, old) => Number.isFinite($(el).valueAsNumber) ? $(el).valueAsNumber : old;
+  setCrop(num('cT0', crop.t0), num('cT1', crop.t1));
+}));
 $('encodeBtn').addEventListener('click', doEncode);
 $('decodeBtn').addEventListener('click', doDecode);
-$('selAll').addEventListener('click', () => { document.querySelectorAll('.lvchk').forEach((c) => c.checked = true); doDecode(); });
-$('selCoarse').addEventListener('click', () => { document.querySelectorAll('.lvchk').forEach((c) => c.checked = (+c.dataset.i === 0)); doDecode(); });
-$('playOrig').addEventListener('click', () => audioMono && play(audioMono, encoded ? encoded.sampleRate : SR[$('model').value]));
-$('playRecon').addEventListener('click', () => reconBuf && play(reconBuf, encoded.sampleRate));
+$('selAll').addEventListener('click', () => selectLevels(() => true));
+$('selCoarse').addEventListener('click', () => selectLevels((i) => i === 0));
+$('levels').addEventListener('change', (e) => {
+  if (e.target.matches('.lvchk')) levelOn[+e.target.dataset.i] = e.target.checked;
+});
+document.querySelectorAll('.viewchk').forEach((c) => c.addEventListener('change', syncViews));
+$('playOrig').addEventListener('click', () => toggle('orig'));
+$('playRecon').addEventListener('click', () => toggle('recon'));
+$('toStart').addEventListener('click', () => seek(view.t0));
+$('salMethod').addEventListener('change', () => {
+  const cfg = SAL[$('salMethod').value];
+  if (cfg) { $('salThr').min = cfg.min; $('salThr').max = cfg.max; $('salThr').value = cfg.value; }
+  salienceChanged();
+});
+$('salThr').addEventListener('input', () => {
+  SAL[$('salMethod').value].value = +$('salThr').value;   // remembered per method
+  salienceChanged();
+});
+document.querySelectorAll('.loopchk').forEach((c) => c.addEventListener('change', () => {
+  loopOn = c.checked;
+  document.querySelectorAll('.loopchk').forEach((o) => { o.checked = loopOn; });
+  if (playing) play(playing.which);
+  if (preview) playPreview(previewPos());
+}));
+$('matchVol').addEventListener('change', () => { syncMatchInfo(); if (playing) play(playing.which); });
+['onsetChk', 'phonChk', 'grpChk', 'grpN', 'grpFrom', 'detectOn'].forEach((id) => $(id).addEventListener('change', detectChanged));
+$('phonRescale').addEventListener('change', drawPhonemeMaps);
+$('phonExport').addEventListener('click', exportScores);
+$('onsetSens').addEventListener('input', () => { drawMarks(); showPhonemes(); if (groupsUseOnsets()) updateDetection(); });
+$('selBeatbox').addEventListener('click', () => selectLevels((i) => i > 0));
+$('playGroups').addEventListener('click', () => toggle('groups'));
+['grpSound', 'grpFollow', 'grpVsOrig'].forEach((id) => $(id).addEventListener('change', groupSoundChanged));
+$('playBoth').addEventListener('click', () => toggle('both'));
+$('bothMode').addEventListener('change', () => { if (playing?.which === 'both') play('both'); });
+$('selRegion').addEventListener('click', () => setSelecting(!$('result').classList.contains('selecting')));
+$('fullView').addEventListener('click', () => encoded && setView(FULL()));
+['vT0', 'vT1', 'vF0', 'vF1'].forEach((id) => $(id).addEventListener('change', () => {
+  const num = (el, old) => Number.isFinite($(el).valueAsNumber) ? $(el).valueAsNumber : old;
+  setView({ t0: num('vT0', view.t0), t1: num('vT1', view.t1), f0: num('vF0', view.f0), f1: num('vF1', view.f1) });
+}));
 
 syncProcUI();
+syncFxLabels();
 initWorker();
 </script>
 </body>

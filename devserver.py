@@ -19,6 +19,12 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
 
+class Server(http.server.ThreadingHTTPServer):
+    # The default queue of 5 resets connections when a page loads many modules
+    # at once, which leaves the page dead.
+    request_queue_size = 128
+
+
 if __name__ == '__main__':
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
-    http.server.test(HandlerClass=NoCacheHandler, port=port)
+    http.server.test(HandlerClass=NoCacheHandler, ServerClass=Server, port=port)

@@ -48,3 +48,6 @@ ENV/
 
 /test_*.ecdc
 /test_*_decompressed.wav
+
+# phoneme model weights (318 MB each; see serialization/phoneme_onnx/fix_int8_conv.py)
+/serialization/phoneme_onnx/*.onnx
