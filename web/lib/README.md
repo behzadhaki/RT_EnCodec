@@ -271,6 +271,8 @@ Used by `snac.html` to mark hits and phonemes. Phoneme scores come from `../phon
 | `phonemesAtOnsets(scores, onsets)` | Exactly one phoneme per onset, same shape |
 | `familyScores(scores)` | Frame scores summed into the sound families in `FAMILY_NAMES`, plus the blank share |
 | `scoresToCsv(scores)` | Every frame and symbol as CSV text |
+| `mapFrames(scores, map)`, `mapAt(frames, t)` | Each frame's position on the 2-D map in `phoneme-map.json`, and the position at a time. The map is built by `serialization/phoneme_onnx/build_phoneme_map.py` |
+| `mapPlaces(vocab, map)` | Which map symbol each vocabulary symbol counts towards, for heatmaps; variants count as their plain phoneme |
 
 ---
 
@@ -280,8 +282,31 @@ Experimental. Finds the few short phoneme sequences that recur in one clip, with
 
 | Export | Description |
 |---|---|
-| `groupHits(scores, onsets, maxGroups)` | Default. One segment per onset; hits that unfold alike share a group. Same result shape as below |
+| `groupHits(scores, onsets, maxGroups, { by, map }?)` | Default. One segment per onset; hits that unfold alike share a group. `by`: `'phonemes'` (default), `'glow'` (near phonemes on `map`, from `phoneme-map.json`, count as similar) or `'areas'` (the map is split into areas and each hit gets its strongest one; adds `areas`, the group of each place). Same result shape as below |
 | `groupSequences(scores, maxGroups)` | No onsets. `{ segments: [{ t, end, group }], groups: [{ symbols, count, example }] }`; groups are numbered by first appearance and only mean something within that clip |
-| `renderGroups(found, { sound, levels, sampleRate, follow })` | The clip rebuilt from each group's example, cut from `sound`; `follow` copies the loudness of the replaced segments, measured in `levels` |
+| `shares` | In both results: `Float32Array[nFrames * groups.length]`, how much each 20 ms frame resembles each group, adding up to 1 per frame |
+| `renderGroups(found, { sound, levels, sampleRate, follow, several? })` | The clip rebuilt from each group's example, cut from `sound`; `follow` copies the loudness of the replaced segments, measured in `levels`; `several` mixes all groups' examples by their `shares` instead of playing one per segment |
 
 On synthetic drums, about 84% of hits were found within 30 ms and grouped with the right drum by `groupHits` (at most 3 groups), against 36% by `groupSequences`.
+
+---
+
+## `layers.js`
+
+Experimental. Explains a clip as a mix of a few short recurring sounds that may overlap (convolutive non-negative matrix factorisation on the spectrogram, started from the detected hits). `snac.html` runs it through `../layers-worker.js`.
+
+| Export | Description |
+|---|---|
+| `findLayers(samples, sampleRate, onsets, maxLayers)` | `{ amounts, nFrames, count, hop }`: `amounts[f * count + k]` (1 = a typical strong hit) says how strongly layer `k` starts at `f * hop` seconds; layers are in order of appearance. Also `hits` (`[{ t, layer, amount }]`, one or more per onset) and `examples` (each layer's least mixed hit) |
+| `renderLayers(found, { sound, sampleRate, follow })` | The clip rebuilt from one filtered example per layer; layers present at the same hit sound together |
+| `cutLayer(sound, sampleRate, example, hop)` | One example with the other layers filtered out |
+
+---
+
+## `limit-codes.js`
+
+A classic script, not a module: `../snac-worker.js` loads it with `importScripts()`.
+
+| Global | Description |
+|---|---|
+| `limitCodes(levels, K)` | New codes per level using at most `K` different ones each, chosen from those the clip already uses by distance between the vectors they add to the decoder's input |

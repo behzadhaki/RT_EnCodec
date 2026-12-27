@@ -2,11 +2,12 @@
  * only the clip's own frame scores and no predefined categories.
  *
  * groupHits()       onsets give the timing; hits whose scores unfold alike over
- *                   the next 120 ms share a group (k-means).
+ *                   the next 120 ms share a group (k-means). They are compared
+ *                   phoneme by phoneme, or on the phoneme map.
  * groupSequences()  no onsets: each group is a short template whose last frame
  *                   may be held, and segment boundaries are where the best path
  *                   through the clip enters a template. Much looser timing. */
-import { SPECIAL, FRAME_S, CENTRE_S, frameEdge } from './phonemes.js';
+import { SPECIAL, FRAME_S, CENTRE_S, frameEdge, mapPlaces } from './phonemes.js';
 
 const STEPS = 4;          // 80 ms
 const MIN_STEPS = 3;      // shortest segment, in frames
@@ -146,17 +147,117 @@ function typicalSymbols({ probs, nFrames: T, vocab }, starts) {
   return out;
 }
 
+// How much each frame resembles each group, adding up to 1 per frame: the
+// distance to the closest step of the group's pattern, softened by the clip's
+// usual distance. Returns Float32Array[frames * K].
+const SOFT = 0.3;         // lower = more decided
+function groupShares(x, model, K, steps) {
+  const D = model.length / K / steps, T = x.length / D, dist = new Float64Array(T * K), out = new Float32Array(T * K);
+  let usual = 0;
+  for (let t = 0; t < T; t++) {
+    let least = Infinity;
+    for (let k = 0; k < K; k++) {
+      let min = Infinity;
+      for (let j = 0; j < steps; j++) {
+        let sum = 0;
+        for (let d = 0; d < D; d++) sum += (x[t * D + d] - model[(k * steps + j) * D + d]) ** 2;
+        min = Math.min(min, sum);
+      }
+      dist[t * K + k] = min;
+      least = Math.min(least, min);
+    }
+    usual += least / T;
+  }
+  for (let t = 0; t < T; t++) {
+    const row = dist.subarray(t * K, (t + 1) * K), least = Math.min(...row), w = row.map((d) => Math.exp((least - d) / (SOFT * usual + 1e-12)));
+    const total = w.reduce((a, b) => a + b, 0);
+    for (let k = 0; k < K; k++) out[t * K + k] = w[k] / total;
+  }
+  return out;
+}
+// Puts the columns of a frames * K table in the order groups are numbered.
+function reorder(table, K, number) {
+  const T = table.length / K, G = number.size, out = new Float32Array(T * G);
+  for (const [k, g] of number) for (let t = 0; t < T; t++) out[t * G + g] = table[t * K + k];
+  return out;
+}
+
 const HIT_STEPS = 6;      // 120 ms from each onset
 
+// Blank-free share of each place on the map ([[symbol, x, y], ...]) per frame.
+function placeShares({ probs, nFrames: T, vocab }, map) {
+  const V = vocab.length, N = map.length, to = mapPlaces(vocab, map), out = new Float64Array(T * N);
+  for (let t = 0; t < T; t++) {
+    let sum = 1e-12;
+    for (let k = SPECIAL; k < V; k++) {
+      sum += probs[t * V + k];
+      if (to[k] >= 0) out[t * N + to[k]] += probs[t * V + k];
+    }
+    for (let i = 0; i < N; i++) out[t * N + i] /= sum;
+  }
+  return out;
+}
+
+const GLOW = 0.06;        // blur as a share of the map's width
+// Square-rooted shares spread over the map, so near phonemes count as similar.
+function glowFeatures(scores, map) {
+  const T = scores.nFrames, N = map.length, share = placeShares(scores, map).map(Math.sqrt), out = new Float64Array(T * N);
+  const near = map.map(([, x, y]) => map.map(([, a, b]) => Math.exp(-((x - a) ** 2 + (y - b) ** 2) / (2 * GLOW ** 2))));
+  for (let t = 0; t < T; t++) for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) out[t * N + i] += near[i][j] * share[t * N + j];
+  return out;
+}
+
+// Splits the map's places into at most K areas around where this clip's
+// probability lies (weighted k-means). Returns the area of each place.
+function mapAreas(map, weight, K) {
+  const N = map.length, dist = (i, [x, y]) => (map[i][1] - x) ** 2 + (map[i][2] - y) ** 2;
+  let best = null;
+  for (let r = 0; r < 30; r++) {
+    const rnd = random(r + 1), nearest = new Float64Array(N).fill(Infinity);
+    let centres = [], pick = Math.floor(rnd() * N), last = Infinity;
+    for (let k = 0; k < K; k++) {
+      centres.push(map[pick].slice(1));
+      let sum = 0;
+      for (let i = 0; i < N; i++) { nearest[i] = Math.min(nearest[i], dist(i, centres[k])); sum += nearest[i] * weight[i]; }
+      let left = rnd() * sum;
+      for (pick = 0; pick < N - 1 && (left -= nearest[pick] * weight[pick]) > 0;) pick++;
+    }
+    for (let round = 0; round < 40; round++) {
+      let total = 0;
+      const area = map.map((_, i) => {
+        const d = centres.map((c) => dist(i, c)), min = Math.min(...d);
+        total += min * weight[i];
+        return d.indexOf(min);
+      });
+      if (!best || total < best.total) best = { total, area };
+      if (total > last - 1e-12) break;
+      last = total;
+      centres = centres.map((c, k) => {
+        let w = 0, x = 0, y = 0;
+        area.forEach((a, i) => { if (a === k) { w += weight[i]; x += weight[i] * map[i][1]; y += weight[i] * map[i][2]; } });
+        return w ? [x / w, y / w] : c;
+      });
+    }
+  }
+  return best.area;
+}
+
 /* Same result as groupSequences(), with one segment per onset (times in
- * seconds, ascending), lasting until the next. */
-export function groupHits(scores, onsets, maxGroups) {
+ * seconds, ascending), lasting until the next. `by` is how hits are compared:
+ *   phonemes  every phoneme on its own
+ *   glow      by their glow on the phoneme map, so near phonemes count as similar
+ *   areas     the map is split into areas, and a hit belongs to the area holding
+ *             most of its probability. The result then has `areas`: the group of
+ *             each place on the map, or null where no hit landed. */
+export function groupHits(scores, onsets, maxGroups, { by = 'phonemes', map } = {}) {
   const T = scores.nFrames, n = onsets.length, K = Math.min(maxGroups, n), J = HIT_STEPS;
-  if (T < 2 || !n) return { segments: [], groups: [] };
+  if (T < 2 || !n) return { segments: [], groups: [], shares: new Float32Array(0) };
+  const x = by === 'phonemes' ? features(scores) : by === 'glow' ? glowFeatures(scores, map) : placeShares(scores, map);
+  const DIMS = x.length / T;
 
   // Scores read at exact times after each onset, so the 20 ms frame grid
   // doesn't matter. `has` marks steps that come before the next hit.
-  const x = features(scores), hits = new Float64Array(n * J * DIMS), has = new Uint8Array(n * J);
+  const hits = new Float64Array(n * J * DIMS), has = new Uint8Array(n * J);
   onsets.forEach((t, h) => {
     for (let j = 0; j < J; j++) {
       const at = t + j * FRAME_S;
@@ -176,8 +277,31 @@ export function groupHits(scores, onsets, maxGroups) {
     return sum / steps;
   };
 
-  let best = null;
-  for (let r = 0; r < 30; r++) {
+  let best = null, areas = null;
+  if (by === 'areas') {
+    const mean = onsets.map((_, h) => {
+      const sum = new Float64Array(DIMS);
+      let steps = 0;
+      for (let j = 0; j < J; j++) if (has[h * J + j]) { steps++; for (let d = 0; d < DIMS; d++) sum[d] += hits[(h * J + j) * DIMS + d]; }
+      return sum.map((v) => v / steps);
+    });
+    areas = mapAreas(map, map.map((_, i) => mean.reduce((a, m) => a + m[i], 1e-9)), K);
+    const table = new Float64Array(T * K);
+    for (let t = 0; t < T; t++) {
+      let sum = 1e-12;
+      for (let i = 0; i < DIMS; i++) { table[t * K + areas[i]] += x[t * DIMS + i]; sum += x[t * DIMS + i]; }
+      for (let k = 0; k < K; k++) table[t * K + k] /= sum;
+    }
+    best = { group: [], fit: [], table };
+    for (const m of mean) {
+      const held = new Float64Array(K);
+      m.forEach((v, i) => { held[areas[i]] += v; });
+      const most = Math.max(...held);
+      best.group.push(held.indexOf(most));
+      best.fit.push(1 - most);
+    }
+  }
+  for (let r = 0; r < 30 && !areas; r++) {
     // start from well-spread hits
     const rnd = random(r + 1), model = new Float64Array(K * J * DIMS), nearest = new Float64Array(n).fill(Infinity);
     let pick = Math.floor(rnd() * n);
@@ -198,7 +322,7 @@ export function groupHits(scores, onsets, maxGroups) {
         return g;
       });
       const total = fit.reduce((a, b) => a + b, 0);
-      if (!best || total < best.total) best = { total, group, fit };
+      if (!best || total < best.total) best = { total, group, fit, model: model.slice() };
       if (total > last - 1e-9) break;
       last = total;
       const sum = new Float64Array(model.length), count = new Float64Array(K * J);
@@ -224,7 +348,8 @@ export function groupHits(scores, onsets, maxGroups) {
       symbols: typicalSymbols(scores, members.map((i) => Math.max(0, Math.round((segments[i].t - CENTRE_S) / FRAME_S)))),
     };
   });
-  return { segments, groups };
+  const shares = reorder(best.table || groupShares(x, best.model, K, J), K, number);
+  return { segments, groups, shares, ...(areas && { areas: areas.map((a) => number.get(a) ?? null) }) };
 }
 
 // The best-fitting member, among those at least as long as is usual.
@@ -236,10 +361,11 @@ function mostTypical(members, length, fit) {
 /* scores: { probs, nFrames, vocab } from phoneme-worker.js.
  * Returns { segments: [{ t, end, group }], groups: [{ symbols, count, example }] }.
  * Groups are numbered by first appearance; example indexes the most typical
- * segment. Times are in seconds. */
+ * segment. Times are in seconds. `shares` says how much each frame resembles
+ * each group, [nFrames * groups.length], adding up to 1 per frame. */
 export function groupSequences(scores, maxGroups) {
   const T = scores.nFrames;
-  if (T < STEPS * 2) return { segments: [], groups: [] };
+  if (T < STEPS * 2) return { segments: [], groups: [], shares: new Float32Array(0) };
   const x = features(scores), S = maxGroups * STEPS;
   let best = null;
   for (let r = 0; r < RESTARTS; r++) {
@@ -247,7 +373,7 @@ export function groupSequences(scores, maxGroups) {
     let last = Infinity;
     for (let round = 0; round < ROUNDS; round++) {
       const fit = decode(x, T, model, S);
-      if (!best || fit.total < best.total) best = fit;
+      if (!best || fit.total < best.total) best = { ...fit, model: model.slice() };
       if (fit.total > last - 1e-6) break;
       last = fit.total;
       const sum = new Float64Array(S * DIMS), n = new Float64Array(S);
@@ -281,6 +407,7 @@ export function groupSequences(scores, maxGroups) {
   return {
     segments: segments.map((s) => ({ t: Math.max(0, frameEdge(s.first)), end: frameEdge(s.last + 1), group: s.group })),
     groups: groups.map(({ first, count, example }) => ({ count, example, symbols: typicalSymbols(scores, first) })),
+    shares: reorder(groupShares(x, best.model, maxGroups, STEPS), maxGroups, number),
   };
 }
 
@@ -307,20 +434,35 @@ function segmentLevel(samples, sr, { t, end }) {
  *   sound   samples the examples are cut from
  *   levels  samples the groups were found in, time-aligned with `sound`
  *   follow  true: each copy gets the loudness of the segment it replaces;
- *           false: every copy is equally loud */
-export function renderGroups({ segments, groups }, { sound, levels, sampleRate: sr, follow }) {
+ *           false: every copy is equally loud
+ *   several true: every group's example starts at every segment, and `shares`
+ *           sets how much of each is heard from frame to frame (equal power,
+ *           so the total stays as loud); false: only the segment's own group */
+export function renderGroups({ segments, groups, shares }, { sound, levels, sampleRate: sr, follow, several = false }) {
   const out = new Float32Array(sound.length);
   const at = (t) => Math.max(0, Math.round((t - PRE_ROLL) * sr));
   const examples = groups.map((g) => segments[g.example]);
   const measured = examples.map((seg) => segmentLevel(follow ? levels : sound, sr, seg));
   const loudest = Math.max(0, ...measured);
   const fade = Math.round(PRE_ROLL * sr);
+  const G = groups.length, last = shares.length / G - 1;
+  // share of group g at a sample, between frame centres
+  const shareAt = (i, g) => {
+    const pos = Math.max(0, Math.min(last, (i / sr - CENTRE_S) / FRAME_S)), f = Math.floor(pos), next = Math.min(last, f + 1);
+    return shares[f * G + g] * (1 - pos + f) + shares[next * G + g] * (pos - f);
+  };
   for (const seg of segments) {
-    const example = examples[seg.group], from = at(example.t), to = at(seg.t);
-    const n = Math.min(at(example.end) - from, at(seg.end) - to, out.length - to, sound.length - from);
-    const target = follow ? segmentLevel(levels, sr, seg) : loudest;
-    const gain = Math.min(MAX_BOOST, target / (measured[seg.group] || Infinity));
-    for (let i = 0; i < n; i++) out[to + i] = sound[from + i] * gain * Math.min(1, i / fade, (n - 1 - i) / fade);
+    const to = at(seg.t), target = follow ? segmentLevel(levels, sr, seg) : loudest;
+    for (let g = 0; g < G; g++) {
+      if (!several && g !== seg.group) continue;
+      const example = examples[g], from = at(example.t);
+      const n = Math.min(at(example.end) - from, at(seg.end) - to, out.length - to, sound.length - from);
+      const gain = Math.min(MAX_BOOST, target / (measured[g] || Infinity));
+      for (let i = 0; i < n; i++) {
+        const heard = several ? Math.sqrt(shareAt(to + i, g)) : 1;
+        out[to + i] += sound[from + i] * gain * heard * Math.min(1, i / fade, (n - 1 - i) / fade);
+      }
+    }
   }
   const peak = out.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
   return peak > 1 ? out.map((v) => v / peak) : out;   // copies can be boosted past full scale

@@ -20,19 +20,23 @@
  *   { type: 'init',   modelsBaseUrl? }
  *   { type: 'encode', jobId, audio: Float32Array (mono @ model SR), model,
  *                     chunk: { lenSec, olaSec } | null }   // null => whole
- *   { type: 'decode', jobId, keep: boolean[] }             // which levels to sum
+ *   { type: 'decode', jobId, keep: boolean[], maxCodes?, passes? }  // which levels to sum;
+ *                     maxCodes: at most this many different codes per kept level
+ *                     passes: feed the output back in and repeat, this many times in all
  *
  * Outbound:
  *   { type: 'ready' }
  *   { type: 'encoded', jobId, model, sampleRate, frameRate, origLen, nLevels,
  *                      levels: [{ index, T, stride, preview }],
  *                      chunking: { mode, nChunks, chunkSamples, olaSamples } }
- *   { type: 'result',  jobId, decoded: Float32Array }      // trimmed to origLen
+ *   { type: 'result',  jobId, decoded: Float32Array,       // trimmed to origLen
+ *                      codes: [{ index, before, after, preview }] }  // 'decode' only; kept levels
  *   { type: 'progress', jobId, value, status }
  *   { type: 'error',   jobId, message }
  */
 
 importScripts('https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js');
+importScripts('lib/limit-codes.js');
 
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
 ort.env.wasm.numThreads = 1;   // avoid SharedArrayBuffer requirement
@@ -45,8 +49,11 @@ let modelsBaseUrl = '/serialization/snac_onnx_exports';
 let cachedModel = null;
 let sessions = null;   // { encSeg, quantEnc, decCodes, decAudio }
 let meta = null;       // model.json
-// cache.chunks: [{ start, zq: Float32Array[], zqDims: [1,D,Tb] }]
+// cache.chunks: [{ start, zq: Float32Array[], zqDims: [1,D,Tb], codes: number[][] }]
 let cache = null;
+// Results of each pass for one set of decode settings, so changing only the
+// number of passes computes just the missing ones: { key, results: [] }
+let repeats = null;
 
 // ── perf self-stats: busy% via timer-drift (a worker blocked in synchronous
 // wasm can't service this interval, so the overrun beyond the tick = busy time).
@@ -133,6 +140,15 @@ function olaWindow(chunkSamples, olaSamples) {
 
 async function encode(audio, model, chunkCfg, jobId) {
   await ensureSessions(model, jobId);
+  const { encoded, info } = await encodeChunks(audio, model, chunkCfg,
+    (done, n) => progress(jobId, 0.1 + 0.85 * done / n, `Encoding chunk ${done + 1}/${n}…`));
+  cache = encoded;
+  repeats = null;
+  return info;
+}
+
+// The encoding itself. Returns { encoded: a cache entry, info: the reply }.
+async function encodeChunks(audio, model, chunkCfg, onChunk) {
   const N = meta.n_codebooks;
   const padTo = meta.preprocess_pad;
   const origLen = audio.length;
@@ -155,8 +171,7 @@ async function encode(audio, model, chunkCfg, jobId) {
   const seg = new Float32Array(plan.chunkSamples);
   for (let ci = 0; ci < plan.starts.length; ci++) {
     const start = plan.starts[ci];
-    progress(jobId, 0.1 + 0.85 * ci / plan.starts.length,
-             `Encoding chunk ${ci + 1}/${plan.starts.length}…`);
+    onChunk(ci, plan.starts.length);
     seg.fill(0);
     const srcEnd = Math.min(start + plan.chunkSamples, audio.length);
     if (start < audio.length) seg.set(audio.subarray(start, srcEnd));
@@ -171,13 +186,14 @@ async function encode(audio, model, chunkCfg, jobId) {
     const zq = [];
     let zqDims = null;
     for (let i = 0; i < N; i++) { const t = dOut[`zq_${i}`]; zq.push(t.data); zqDims = t.dims; }
-    chunks.push({ start, zq, zqDims });
+    const codes = zq.map((_, i) => Array.from(codeTensors[`codes_${i}`].data, Number));
+    chunks.push({ start, zq, zqDims, codes });
 
     if (ci === 0) var firstCodes = codeTensors;  // for preview/level table
   }
 
-  cache = { model, origLen, paddedLen, chunkSamples: plan.chunkSamples,
-            olaSamples: plan.olaSamples, chunks };
+  const encoded = { model, origLen, paddedLen, chunkCfg, chunkSamples: plan.chunkSamples,
+                    olaSamples: plan.olaSamples, chunks };
 
   // level table: stride + whole-file-equivalent token count + preview (chunk 0)
   const baseFrames = paddedLen / meta.hop_length;
@@ -189,34 +205,81 @@ async function encode(audio, model, chunkCfg, jobId) {
                   T: Math.ceil(baseFrames / meta.vq_strides[i]), preview });
   }
 
-  return {
+  const info = {
     model, sampleRate: meta.sampling_rate, frameRate: meta.frame_rate,
     origLen, nLevels: N, levels,
     chunking: { mode, nChunks: plan.starts.length,
                 chunkSamples: plan.chunkSamples, olaSamples: plan.olaSamples },
   };
+  return { encoded, info };
 }
 
 // ---------------------------------------------------------------------------
 // Decode: per chunk sum kept levels -> decode_audio -> OLA reassemble -> trim
 // ---------------------------------------------------------------------------
 
-async function decode(keep, jobId) {
+// Codes of the kept levels, limited to maxCodes different ones each if given.
+// Returns the per-chunk contributions to sum and a summary per level.
+function selectCodes({ chunks }, keep, maxCodes) {
+  const kept = chunks[0].zq.map((_, i) => i).filter((i) => !keep || keep[i] !== false);
+  const levels = kept.map((i) => {
+    const stride = meta.vq_strides[i], vectors = new Map();
+    for (const { zq, zqDims: [, D, Tb], codes } of chunks) codes[i].forEach((code, n) => {
+      if (!vectors.has(code)) vectors.set(code, Float32Array.from({ length: D }, (_, d) => zq[i][d * Tb + n * stride]));
+    });
+    return { codes: chunks.flatMap((c) => c.codes[i]), stride, vectors };
+  });
+  const chosen = maxCodes ? limitCodes(levels, maxCodes) : levels.map((l) => l.codes);
+  const summary = kept.map((index, l) => ({
+    index, before: levels[l].vectors.size, after: new Set(chosen[l]).size, preview: chosen[l].slice(0, 16),
+  }));
+  const at = kept.map(() => 0);
+  const zq = chunks.map((ch) => kept.map((i, l) => {
+    if (!maxCodes) return ch.zq[i];
+    const [, D, Tb] = ch.zqDims, out = new Float32Array(D * Tb), { stride, vectors } = levels[l];
+    for (let t = 0; t < Tb; t++) {
+      const v = vectors.get(chosen[l][at[l] + Math.floor(t / stride)]);
+      for (let d = 0; d < D; d++) out[d * Tb + t] = v[d];
+    }
+    at[l] += ch.codes[i].length;
+    return out;
+  }));
+  return { zq, summary };
+}
+
+// Every pass uses the same levels, code limit and chunking. The output goes
+// back in exactly as it came out, without level matching.
+async function decode(keep, jobId, maxCodes, passes = 1) {
   if (!cache) throw new Error('Nothing encoded yet — send an "encode" message first.');
-  const { paddedLen, chunkSamples, olaSamples, chunks } = cache;
+  const first = cache, key = JSON.stringify([keep, maxCodes]);
+  if (repeats?.key !== key) repeats = { key, results: [] };
+  const { results } = repeats;
+  while (results.length < passes) {
+    const p = results.length, label = passes > 1 ? `Pass ${p + 1}/${passes}: ` : '';
+    const at = (part) => 0.1 + 0.85 * (p + part) / passes;
+    const encoded = !p ? first : (await encodeChunks(results[p - 1].decoded, first.model, first.chunkCfg,
+      (done, n) => progress(jobId, at(0.5 * done / n), `${label}encoding…`))).encoded;
+    results.push(await decodeChunks(encoded, keep, maxCodes,
+      (done, n) => progress(jobId, at(0.5 + 0.5 * done / n), `${label}decoding chunk ${done + 1}/${n}…`)));
+  }
+  const { decoded, codes } = results[passes - 1];
+  return { decoded: decoded.slice(), codes };     // the reply hands its buffer over
+}
+
+async function decodeChunks(encoded, keep, maxCodes, onChunk) {
+  const { paddedLen, chunkSamples, olaSamples, chunks } = encoded;
   const out = new Float32Array(paddedLen);
   const wsum = new Float32Array(paddedLen);
   const win = olaWindow(chunkSamples, olaSamples);
+  const { zq, summary } = selectCodes(encoded, keep, maxCodes);
 
   for (let ci = 0; ci < chunks.length; ci++) {
     const ch = chunks[ci];
-    progress(jobId, 0.1 + 0.85 * ci / chunks.length, `Decoding chunk ${ci + 1}/${chunks.length}…`);
+    onChunk(ci, chunks.length);
     const [B, D, Tb] = ch.zqDims;
     const total = B * D * Tb;
     const sum = new Float32Array(total);
-    for (let i = 0; i < ch.zq.length; i++) {
-      if (keep && keep[i] === false) continue;
-      const zi = ch.zq[i];
+    for (const zi of zq[ci]) {
       for (let k = 0; k < total; k++) sum[k] += zi[k];
     }
     const zqT = new ort.Tensor('float32', sum, ch.zqDims);
@@ -233,7 +296,7 @@ async function decode(keep, jobId) {
 
   // normalize the crossfaded overlaps, then trim to original length
   for (let k = 0; k < paddedLen; k++) if (wsum[k] > 0) out[k] /= wsum[k];
-  return new Float32Array(out.subarray(0, cache.origLen));
+  return { decoded: new Float32Array(out.subarray(0, encoded.origLen)), codes: summary };
 }
 
 // ===========================================================================
@@ -631,9 +694,9 @@ self.onmessage = async (e) => {
         break;
 
       case 'decode': {
-        const decoded = await decode(msg.keep, jobId);
+        const { decoded, codes } = await decode(msg.keep, jobId, msg.maxCodes, msg.passes);
         progress(jobId, 1, 'Done.');
-        self.postMessage({ type: 'result', jobId, decoded }, [decoded.buffer]);
+        self.postMessage({ type: 'result', jobId, decoded, codes }, [decoded.buffer]);
         break;
       }
 

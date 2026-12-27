@@ -109,3 +109,42 @@ export function scoresToCsv({ probs, nFrames, vocab }) {
   }
   return lines.join('\n') + '\n';
 }
+
+/* Where each frame sits on the phoneme map ([[symbol, x, y], ...] with x and y
+ * 0..1): the average position of the map's symbols, weighted by squared
+ * probability so that clear winners aren't dragged to the middle.
+ * Returns Float32Array[nFrames * 2]. */
+export function mapFrames({ probs, nFrames, vocab }, map) {
+  const V = vocab.length, places = map.map(([s, x, y]) => [vocab.indexOf(s), x, y]).filter(([k]) => k >= 0);
+  const out = new Float32Array(nFrames * 2);
+  for (let f = 0; f < nFrames; f++) {
+    let top = 1e-30, sum = 0, sx = 0, sy = 0;
+    for (const [k] of places) top = Math.max(top, probs[f * V + k]);
+    for (const [k, x, y] of places) { const w = (probs[f * V + k] / top) ** 2; sum += w; sx += w * x; sy += w * y; }
+    out[f * 2] = sum ? sx / sum : 0.5;
+    out[f * 2 + 1] = sum ? sy / sum : 0.5;
+  }
+  return out;
+}
+// Position at time t (s) along a mapFrames() result.
+export function mapAt(frames, t) {
+  const last = frames.length / 2 - 1, pos = Math.max(0, Math.min(last, (t - CENTRE_S) / FRAME_S));
+  const f = Math.min(Math.floor(pos), Math.max(0, last - 1)), w = pos - f, g = Math.min(last, f + 1);
+  return [0, 1].map((d) => frames[f * 2 + d] * (1 - w) + frames[g * 2 + d] * w);
+}
+
+/* Which place on the map each symbol of the vocabulary counts towards, or -1.
+ * Variants the map leaves out (long, aspirated, toned, diphthongs) count as
+ * the plain phoneme they start with. */
+export function mapPlaces(vocab, map) {
+  const names = map.map(([s]) => s);
+  return vocab.map((symbol, k) => {
+    if (k < SPECIAL) return -1;
+    const plain = symbol.normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC');
+    for (const s of [symbol, plain]) for (let n = Math.min(2, s.length); n > 0; n--) {
+      const at = names.indexOf(s.slice(0, n));
+      if (at >= 0) return at;
+    }
+    return -1;
+  });
+}

@@ -48,6 +48,12 @@
   .fig > i { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 3px #000; pointer-events: none; }
   canvas.spec { height: 150px; }
   canvas.phonmap { height: 208px; }
+  #mapFig { position: relative; }
+  #mapFig canvas { height: 460px; }
+  #mapHeat { position: absolute; inset: 0; }
+  #phonMap { position: relative; background: none; }
+  #phonMap.paths { cursor: pointer; }
+  #mapHead { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; border: 2px solid #fff; pointer-events: none; }
   .wave-label { color: var(--muted); font-size: 12px; margin: 10px 0 4px; }
   table { width: 100%; border-collapse: collapse; margin-top: 4px; }
   th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
@@ -66,8 +72,8 @@
   <div class="panel">
     <div class="row">
       <label class="fld">Model</label>
-      <select id="model">
-        <option value="24khz">snac_24khz — 3 levels, 46.9 Hz</option>
+      <select id="model" autocomplete="off">
+        <option value="24khz" selected>snac_24khz — 3 levels, 46.9 Hz</option>
         <option value="32khz">snac_32khz — 4 levels, 83.3 Hz</option>
         <option value="44khz">snac_44khz — 4 levels, 114.8 Hz</option>
       </select>
@@ -144,10 +150,12 @@
 
     <div class="row" style="margin-top:10px">
       <label class="fld">Display</label>
-      <label><input type="checkbox" class="viewchk" data-view="wave" checked> Waveform</label>
-      <label><input type="checkbox" class="viewchk" data-view="stft" checked> STFT</label>
-      <label><input type="checkbox" class="viewchk" data-view="mel" checked> Mel spectrogram</label>
-      <label><input type="checkbox" class="viewchk" data-view="phon" checked> Phoneme heatmap <span class="meta">(needs Phonemes on)</span></label>
+      <label><input type="checkbox" class="viewchk" data-view="wave" autocomplete="off"> Waveform</label>
+      <label><input type="checkbox" class="viewchk" data-view="stft" autocomplete="off" checked> STFT</label>
+      <label><input type="checkbox" class="viewchk" data-view="mel" autocomplete="off"> Mel spectrogram</label>
+      <label><input type="checkbox" class="viewchk" data-view="phon" autocomplete="off" checked> Phoneme heatmap <span class="meta">(needs Phonemes on)</span></label>
+      <label><input type="checkbox" class="viewchk" data-view="act" autocomplete="off" checked> Group activations <span class="meta">(needs Groups on)</span></label>
+      <label><input type="checkbox" class="viewchk" data-view="map" autocomplete="off" checked> Phoneme map <span class="meta">(needs Phonemes or Groups on)</span></label>
     </div>
 
     <div class="row" id="region" style="margin-top:10px">
@@ -173,12 +181,13 @@
 
     <div class="row" style="margin-top:10px">
       <label class="fld">Detect</label>
-      <label><input type="checkbox" id="onsetChk"> Onsets</label>
+      <label><input type="checkbox" id="onsetChk" autocomplete="off" checked> Onsets</label>
       <label class="meta" id="onsetOpts" style="display:none">Sensitivity <input type="range" id="onsetSens" min="0" max="1" step="0.05" value="0.6" style="width:110px; vertical-align:middle"></label>
-      <label><input type="checkbox" id="phonChk"> Phonemes</label>
-      <label><input type="checkbox" id="grpChk"> Groups <span class="meta">(experimental)</span></label>
+      <label><input type="checkbox" id="phonChk" autocomplete="off" checked> Phonemes</label>
+      <label><input type="checkbox" id="grpChk" autocomplete="off"> Groups <span class="meta">(experimental)</span></label>
       <label class="meta" id="grpOpts" style="display:none">at most <input type="number" class="num" id="grpN" min="2" max="16" step="1" value="3" style="width:52px">
-        <select id="grpFrom" aria-label="How groups are timed"><option value="onsets">timed by onsets</option><option value="free">without onsets</option></select></label>
+        <select id="grpFrom" aria-label="How groups are timed"><option value="onsets">timed by onsets</option><option value="free">without onsets</option></select>
+        <select id="grpBy" aria-label="How hits are compared"><option value="phonemes">compared by phonemes</option><option value="glow">compared by glow on the phoneme map</option><option value="areas">by areas of the phoneme map</option></select></label>
       <select id="detectOn" aria-label="Which signal to analyse">
         <option value="recon">in reconstruction</option>
         <option value="orig">in original</option>
@@ -186,7 +195,7 @@
       </select>
       <span class="meta" id="detectInfo"></span>
     </div>
-    <div class="hint">With Onsets on, every onset gets one phoneme, even an unsure one (shown faint). With Onsets off, phonemes come from free transcription, which only reports what the model clearly hears. Groups gives the same letter to hits whose phonemes unfold alike, A, B, C… in order of appearance; letters can't be compared between clips. Without onsets, it finds the hits from the phonemes alone, with much looser timing.</div>
+    <div class="hint">With Onsets on, every onset gets one phoneme, even an unsure one (shown faint). With Onsets off, phonemes come from free transcription, which only reports what the model clearly hears. Groups gives the same letter to hits whose phonemes unfold alike, A, B, C… in order of appearance; letters can't be compared between clips. Without onsets, it finds the hits from the phonemes alone, with much looser timing. Comparing by glow treats phonemes that sit close together on the map as similar. Areas splits the map itself into that many parts, fitted to this clip, and gives each hit the part where most of its probability lies; the map’s symbols take the group colours. It is easier to read but mixes up drums more often.</div>
     <div id="phonText"></div>
     <div id="grpText"></div>
 
@@ -222,10 +231,39 @@
         <div class="fig" data-kind="phon"><canvas id="phonRecon" class="phonmap"></canvas><canvas class="marks" data-which="recon"></canvas><i></i><b></b></div>
       </div>
       <div class="row" style="margin-top:8px">
-        <label class="meta"><input type="checkbox" id="phonRescale" checked> Ignore blank (rescale the rest to 100%)</label>
+        <label class="meta"><input type="checkbox" id="phonRescale" autocomplete="off"> Ignore blank (rescale the rest to 100%)</label>
+        <label class="meta"><input type="checkbox" class="topchk" autocomplete="off"> Only the top</label>
+        <span class="meta"><input type="number" class="num topk" autocomplete="off" min="1" max="72" step="1" value="3" style="width:52px" aria-label="Rows shown at each moment"> rows at each moment</span>
         <button id="phonExport">Export probabilities (CSV)</button>
       </div>
-      <div class="hint">Each row adds up the probabilities of related sounds; brighter means more likely. The grey bottom row is “blank”: bright there means the model heard no phoneme, so treat the rows above it with caution. The export has every 20 ms frame and all 392 symbols, not the groups.</div>
+      <div class="hint">Each row adds up the probabilities of related sounds; brighter means more likely. The grey bottom row is “blank”: bright there means the model heard no phoneme, so treat the rows above it with caution. “Only the top” keeps the most likely rows of each 20 ms frame and blacks out the rest, without changing the brightness of those that stay; blank is always shown and doesn’t count. The phoneme map shares this setting, but counts single phonemes. The export always has every 20 ms frame and all 392 symbols, not the groups.</div>
+    </div>
+    <div data-view="act" style="display:none">
+      <div class="phonfig" data-which="orig">
+        <div class="wave-label">Group activations · original</div>
+        <div class="fig" data-kind="phon"><canvas id="actOrig"></canvas><canvas class="marks" data-which="orig"></canvas><i></i><b></b></div>
+      </div>
+      <div class="phonfig" data-which="recon">
+        <div class="wave-label">Group activations · reconstruction</div>
+        <div class="fig" data-kind="phon"><canvas id="actRecon"></canvas><canvas class="marks" data-which="recon"></canvas><i></i><b></b></div>
+      </div>
+      <div class="hint">Letters: how much each 20 ms frame resembles each group. The shares add up to 100%, so a split can mean “both” or “not sure”, and in quiet moments they mean little. Numbers: sound layers, found from the spectrogram without phonemes. Each layer is a short sound, brightest where it starts, and several can start together, such as a kick and a hat. Layers and letters are found separately, so 1 need not match A. Both use the “at most” number.</div>
+    </div>
+    <div data-view="map" style="display:none">
+      <div class="wave-label" id="mapLabel">Phoneme map</div>
+      <div id="mapFig"><canvas id="mapHeat"></canvas><canvas id="phonMap"></canvas><span id="mapHead"></span></div>
+      <div class="row" style="margin-top:8px">
+        <select id="mapShow" aria-label="What the phoneme map shows">
+          <option value="now">Heatmap at the playhead</option>
+          <option value="view">Heatmap, average of the visible region</option>
+          <option value="paths">Hit paths (needs Groups on)</option>
+        </select>
+        <label class="meta" id="mapBlank"><input type="checkbox" id="mapRescale" checked> Ignore blank (rescale the rest to 100%)</label>
+        <span id="mapTop" class="row"><label class="meta"><input type="checkbox" class="topchk" autocomplete="off"> Only the top</label>
+        <span class="meta"><input type="number" class="num topk" autocomplete="off" min="1" max="72" step="1" value="3" style="width:52px" aria-label="Phonemes shown on the map"> phonemes</span></span>
+        <span class="meta" id="mapInfo" style="font-variant-numeric:tabular-nums"></span>
+      </div>
+      <div class="hint" id="mapHint"></div>
     </div>
 
     <div class="row" style="margin-top:14px">
@@ -244,19 +282,25 @@
     </div>
     <div class="row" id="grpPlay" style="margin-top:8px; display:none">
       <button id="playGroups" disabled>▶ Groups</button>
+      <select id="grpMode" autocomplete="off" aria-label="What the groups playback plays">
+        <option value="letters">Groups (A, B, C…)</option>
+        <option value="layers">Sound layers (1, 2, 3…)</option>
+      </select>
+      <label class="meta" id="grpSeveralOpt"><input type="checkbox" id="grpSeveral" autocomplete="off"> Allow several groups at once</label>
       <select id="grpSound" aria-label="Where the group sounds come from">
         <option value="recon">Beatbox examples (from reconstruction)</option>
         <option value="orig">Original examples</option>
       </select>
-      <label class="meta" title="Gives each copy the loudness of the segment it replaces. Off: every segment is equally loud, so false starts are easy to hear."><input type="checkbox" id="grpFollow" checked> Follow loudness</label>
+      <label class="meta" title="Gives each copy the loudness of the hit it replaces. Off: every copy is equally loud, so false starts are easy to hear."><input type="checkbox" id="grpFollow" checked> Follow loudness</label>
       <label class="meta"><input type="checkbox" id="grpVsOrig"> Original in left ear, groups in right</label>
     </div>
 
+    <div class="hint" id="grpHint" style="display:none">Groups plays one example per hit: the one for its letter. Allow several groups at once mixes the examples of all groups instead, each as loud as its share in the Group activations plot at that moment. Sound layers plays every numbered layer that is present at a hit, using one cleaned example per layer.</div>
     <div class="hint">Click or drag on any figure to move the playhead. Both signals share it, so you can switch between them, or play both, mid-playback. Loop repeats the visible region.</div>
 
     <h3 style="margin:18px 0 4px; font-size:13px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em">Codebook levels</h3>
     <table id="levels">
-      <thead><tr><th>Keep</th><th>Level</th><th>Stride</th><th>Tokens</th><th>First codes</th></tr></thead>
+      <thead><tr><th>Keep</th><th>Level</th><th>Stride</th><th>Tokens</th><th>Different codes</th><th>First codes</th></tr></thead>
       <tbody></tbody>
     </table>
     <div class="hint">Toggle levels then press <b>Decode</b>. Level 0 is the coarsest (largest stride); the last is full base-rate. Decoding is instant — only the kept levels are re-summed and run through <code>decode_audio</code> (no re-encode). Your selection is kept and applied to the next sound you encode.</div>
@@ -266,6 +310,16 @@
       <button id="selCoarse">Coarsest only</button>
       <button id="selBeatbox" title="Drops the coarsest level, which turns rhythmic sounds into something like beatboxing">Beatbox (all but coarsest)</button>
     </div>
+    <div class="row" style="margin-top:10px">
+      <label><input type="checkbox" id="limChk"> Limit each level to</label>
+      <span><input type="number" class="num" id="limK" min="1" max="4096" step="1" value="32" aria-label="Different codes allowed per level"> different codes</span>
+    </div>
+    <div class="hint">Keeps the codes that best stand in for all the others in this clip, judged by what each one adds to the decoder's input, and swaps every other code for the closest of them. This limits the building blocks, not the sounds: a hit is several codes in a row, so there can still be more than this many different hits.</div>
+    <div class="row" style="margin-top:10px">
+      <label class="fld" for="passes">Passes</label>
+      <input type="number" class="num" id="passes" min="1" max="20" step="1" value="1">
+    </div>
+    <div class="hint">Feeds the reconstruction back through SNAC, encoding and decoding again with the same levels, code limit and chunking each time. The table shows the last pass. Dereverb and EQ are applied only once, before the first pass.</div>
   </div>
 
 <script type="module">
@@ -275,7 +329,8 @@ import { lowPassActive } from './lib/eq.js';
 import { loudness } from './lib/loudness.js';
 import { onsetStrength, pickOnsets } from './lib/onsets.js';
 import { renderGroups } from './lib/groups.js';
-import { transcribe, phonemesAtOnsets, familyScores, frameEdge, scoresToCsv, FAMILY_NAMES } from './lib/phonemes.js';
+import { renderLayers } from './lib/layers.js';
+import { transcribe, phonemesAtOnsets, familyScores, frameEdge, scoresToCsv, mapFrames, mapAt, mapPlaces, familyOf, FAMILY_NAMES, SPECIAL, FRAME_S, CENTRE_S } from './lib/phonemes.js';
 
 const SR = { '24khz': 24000, '32khz': 32000, '44khz': 44100 };
 
@@ -291,7 +346,7 @@ let encodedSrc = null;       // the audio `encoded` came from (a slice of the fi
 let encodedFrom = null;      // { file, input, a, b }: samples a..b of `input` (`file`, or its processed copy)
 let reconBuf = null;         // last decoded Float32
 let playCtx = null;
-const levelOn = [true, true, true, true];  // latest level selection; survives new encodes and model changes
+const levelOn = [false, true, true, true];  // latest level selection; survives new encodes and model changes
 let spec = { orig: null, recon: null };    // cached { stft, shown (masked), mel } per signal, for the current view
 let salient = null;                        // { orig, recon } from salience-worker, or null when off
 let dbRef = null;                          // whole-file dB ranges of the original; keeps colours stable across zooms
@@ -395,6 +450,7 @@ function drawHead() {
     h.style.left = frac * 100 + '%';
     h.style.display = frac >= 0 && frac <= 1 ? '' : 'none';
   });
+  drawMapHead(pos);
   $('timeInfo').textContent = `${pos.toFixed(2)} / ${duration().toFixed(2)} s`;
 }
 function tick() {
@@ -769,6 +825,7 @@ function drawFigures() {
     if (reconBuf) drawSpec($(kind + 'Recon'), analyse('recon', isMel), ref, isMel);
   }
   drawPhonemeMaps();
+  drawMap();
 }
 
 // ---- onsets and phonemes ----
@@ -776,11 +833,12 @@ let detected = { orig: null, recon: null };   // { audio, strength?, scores? } p
 const hearPhonemes = workerCall('phoneme-worker.js', {
   type: 'classic', onProgress: (text) => { $('detectInfo').textContent = text; },
 });
-const findGroups = workerCall('groups-worker.js');
+const findGroups = workerCall('groups-worker.js'), separate = workerCall('layers-worker.js');
 const maxGroups = () => Math.max(2, Math.min(GROUP_COLORS.length, Math.round(+$('grpN').value) || 3));
 const groupsUseOnsets = () => $('grpChk').checked && $('grpFrom').value === 'onsets';
 // The settings a grouping depends on.
-const groupKey = () => [maxGroups(), ...(groupsUseOnsets() ? [+$('onsetSens').value] : [])].join();
+const groupKey = () => [maxGroups(), ...(groupsUseOnsets() ? [+$('onsetSens').value, $('grpBy').value] : [])].join();
+const layerKey = () => [maxGroups(), +$('onsetSens').value].join();
 const GROUP_COLORS = ['#ff7a6b', '#5db0ff', '#b6e35a', '#c99bff', '#ffb84d', '#4fd6c0', '#ff8fc7', '#e8e27a',
   '#8f9bff', '#5fd97a', '#d9a27a', '#e06be0', '#9fc7d9', '#c4b8a0', '#e05a7f', '#a8a8b8'];   // also the group limit
 const groupName = (g) => String.fromCharCode(65 + g);
@@ -822,8 +880,10 @@ const updateDetection = latestOnly(async () => {
     if ($('grpChk').checked && d.scores && d.groups?.key !== key) {
       const { probs, nFrames, vocab } = d.scores;
       try {
-        const onsets = groupsUseOnsets() ? pickOnsets(d.strength, +$('onsetSens').value).map((o) => o.t) : null;
-        d.groups = { ...await findGroups({ probs, nFrames, vocab, maxGroups: maxGroups(), onsets }), key };
+        const limit = maxGroups(), onsets = groupsUseOnsets() ? pickOnsets(d.strength, +$('onsetSens').value).map((o) => o.t) : null;
+        const by = $('grpBy').value, map = onsets && by !== 'phonemes' ? await mapLoaded : null;
+        if (onsets && by !== 'phonemes' && !map) throw new Error('the phoneme map could not be loaded');
+        d.groups = { ...await findGroups({ probs, nFrames, vocab, maxGroups: limit, onsets, by, map }), key };
       } catch (err) {
         failed = 'Grouping failed: ' + err.message;
       }
@@ -835,6 +895,22 @@ const updateDetection = latestOnly(async () => {
   drawPhonemeMaps();
   showPhonemes();
   showGroups();
+  // layers take longest and nothing else depends on them
+  for (const which of ['recon', 'orig']) {
+    const d = detected[which], key = layerKey();
+    if (!encoded || !$('grpChk').checked || !(viewOn('act') || playsLayers()) || !wantsDetect(which) || !d || d.audio !== heard(which) || d.layers?.key === key) continue;
+    d.strength ||= onsetStrength(d.audio, encoded.sampleRate);
+    if (!failed) $('detectInfo').textContent = 'Separating sound layers…';
+    try {
+      const onsets = pickOnsets(d.strength, +$('onsetSens').value).map((o) => o.t);
+      d.layers = { ...await separate({ samples: d.audio, sampleRate: encoded.sampleRate, onsets, maxLayers: maxGroups() }), key };
+    } catch (err) {
+      failed = 'Sound layers failed: ' + err.message;
+    }
+    $('detectInfo').textContent = failed;
+    if (playsLayers()) groupSoundChanged();
+    drawMarks();
+  }
 });
 // Current events for a signal; empty when off, or while the audio has moved on.
 function eventsFor(which) {
@@ -856,20 +932,28 @@ function freshGroups(which) {
 // The clip rebuilt from its groups, or null. When both signals are analysed,
 // the reconstruction's groups are used.
 const groupedSignal = () => ['recon', 'orig'].find(freshGroups);
+const playsLayers = () => $('grpMode').value === 'layers';
+function freshLayers(which) {
+  const d = detected[which];
+  return encoded && $('grpChk').checked && wantsDetect(which) && d?.audio === heard(which)
+    && d.layers?.key === layerKey() ? d.layers : null;
+}
+const rebuiltSignal = () => playsLayers() ? ['recon', 'orig'].find(freshLayers) : groupedSignal();
 let rebuilt = null;     // last result and what it was made from
 function groupAudio() {
-  const which = groupedSignal();
+  const which = rebuiltSignal(), layers = playsLayers();
   if (!which) return null;
-  const from = { found: freshGroups(which), sound: heard($('grpSound').value), levels: heard(which), follow: $('grpFollow').checked };
+  const from = { found: layers ? freshLayers(which) : freshGroups(which), sound: heard($('grpSound').value), levels: heard(which), follow: $('grpFollow').checked, several: !layers && $('grpSeveral').checked };
   if (!from.sound) return null;
   if (!rebuilt || Object.keys(from).some((k) => from[k] !== rebuilt[k])) {
-    rebuilt = { ...from, audio: renderGroups(from.found, { ...from, sampleRate: encoded.sampleRate }) };
+    rebuilt = { ...from, audio: (layers ? renderLayers : renderGroups)(from.found, { ...from, sampleRate: encoded.sampleRate }) };
   }
   return rebuilt.audio;
 }
 function drawGroupWave() {
   const audio = groupAudio();
-  $('grpPlay').style.display = $('grpChk').checked ? '' : 'none';
+  $('grpHint').style.display = $('grpPlay').style.display = $('grpChk').checked ? '' : 'none';
+  $('grpSeveralOpt').style.display = playsLayers() ? 'none' : '';
   $('playGroups').disabled = !audio;
   $('grpFig').style.display = audio ? '' : 'none';
   if (audio) drawWave($('waveGroups'), audio, '#b6e35a', view.t0, view.t1 - view.t0, encoded.sampleRate);
@@ -902,8 +986,250 @@ function drawGroups(ctx, segments, x, W, H, dpr, tint) {
     ctx.fillText(name, at, H - strip / 2);
   }
 }
+// ---- group activations ----
+// One row per group (share of each frame), then one per sound layer (amount).
+const ACT_ROW = 18, ACT_GAP = 6;     // CSS pixels
+function drawActivations() {
+  if (!encoded || !$('grpChk').checked || !viewOn('act')) return;
+  const dpr = window.devicePixelRatio || 1;
+  for (const which of ['orig', 'recon']) {
+    const canvas = $(which === 'orig' ? 'actOrig' : 'actRecon');
+    if (!canvas.clientWidth) continue;
+    const found = freshGroups(which);
+    const layers = freshLayers(which);
+    const G = found?.groups.length || 0, L = layers?.count || 0;
+    const top = 20, tall = top + (G + L) * ACT_ROW + (G && L ? ACT_GAP : 0) + GROUP_STRIP;
+    canvas.style.height = Math.max(top + 2 * ACT_ROW + GROUP_STRIP, tall) + 'px';   // no jump to nothing while it loads
+    const W = canvas.width = Math.round(canvas.clientWidth * dpr);
+    canvas.height = Math.round(canvas.clientHeight * dpr);
+    const ctx = canvas.getContext('2d'), x = (t) => (t - view.t0) / (view.t1 - view.t0) * W;
+    // hold each start for a moment, or its 10 ms would be a hairline
+    const held = layers && (layers.held ||= layers.amounts.map((v, i, all) => {
+      for (let j = 1; j <= 5 && i - j * L >= 0; j++) v = Math.max(v, all[i - j * L] * (1 - j / 6));
+      return v;
+    }));
+    const block = (values, rows, nFrames, start, end, y, name, level) => {
+      if (!rows || !nFrames) return;
+      const off = document.createElement('canvas'), img = new ImageData(nFrames, rows);
+      for (let r = 0; r < rows; r++) {
+        const rgb = GROUP_COLORS[r].match(/[0-9a-f]{2}/g).map((c) => parseInt(c, 16));
+        for (let f = 0; f < nFrames; f++) {
+          const v = level(values[f * rows + r]);
+          img.data.set([...rgb.map((c) => c * v), 255], (r * nFrames + f) * 4);
+        }
+      }
+      off.width = nFrames; off.height = rows;
+      off.getContext('2d').putImageData(img, 0, 0);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(off, x(start), y * dpr, x(end) - x(start), rows * ACT_ROW * dpr);
+      ctx.font = `700 ${11 * dpr}px system-ui, sans-serif`;
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 3 * dpr;
+      for (let r = 0; r < rows; r++) ctx.fillText(name(r), 5 * dpr, (y + (r + 0.5) * ACT_ROW) * dpr);
+      ctx.shadowBlur = 0;
+    };
+    if (G) block(found.shares, G, found.shares.length / G, frameEdge(0), frameEdge(found.shares.length / G), top, groupName, (v) => v);
+    if (L) block(held, L, layers.nFrames, -layers.hop / 2, (layers.nFrames - 0.5) * layers.hop,
+      top + G * ACT_ROW + (G ? ACT_GAP : 0), (r) => String(r + 1), (v) => Math.min(1, v));
+  }
+}
+
+// ---- phoneme map ----
+let phonemeMap = null;       // [[symbol, x, y]], fetched once
+const mapLoaded = fetch('lib/phoneme-map.json').then((r) => r.json()).then((map) => { phonemeMap = map; drawMap(); return map; })
+  .catch(() => { $('mapLabel').textContent = 'Phoneme map · could not be loaded'; });
+const MAP_STEP = 0.02, MAP_SPAN = 0.12;
+let mapHits = [];            // what is drawn: [{ seg, points }] in CSS pixels
+const mapPlace = ([x, y]) => [24 + x * ($('phonMap').clientWidth - 48), 20 + (1 - y) * ($('phonMap').clientHeight - 40)];
+// "Only the top" is one setting with a control under both phoneme plots: rows
+// per frame in the heatmap, phonemes on the map. Infinity shows everything.
+const top = { on: false, k: 3 };
+const topCount = () => top.on ? top.k : Infinity;
+function setTop(change, from) {
+  Object.assign(top, change);
+  document.querySelectorAll('.topchk').forEach((c) => { c.checked = top.on; });
+  document.querySelectorAll('.topk').forEach((c) => { if (c !== from) c.value = top.k; });
+  drawPhonemeMaps();
+  drawMap();
+}
+const mapMode = () => $('mapShow').value;
+// The signal on the map: the grouped one, or else whichever has finished scores.
+const mapSignal = () => groupedSignal() || (mapMode() === 'paths' ? undefined : ['recon', 'orig'].find((w) =>
+  encoded && wantsDetect(w) && detected[w]?.scores && detected[w].audio === heard(w)));
+// Frame positions for the signal whose groups are shown, or null.
+function mapTrack() {
+  const which = groupedSignal(), scores = which && detected[which].scores;
+  return phonemeMap && scores ? scores.mapped ||= mapFrames(scores, phonemeMap) : null;
+}
+const MAP_HINT = {
+  now: 'Each phoneme glows by its probability at the playhead: play, or drag the playhead, to watch it move. While playing, a short afterglow keeps 20 ms events visible; stopped, it shows the exact moment. ',
+  view: 'Each phoneme glows by its average probability over the visible region. Zoom into one hit to see its overall picture. ',
+  paths: 'Each thin line is one visible hit over its first 120 ms, starting at the dot, and the thick arrow is its group’s average. Click a line to hear that hit; the ring follows the playhead. Blank is ignored. ',
+};
+
+// Heat: every place spreads its probability over a small round patch.
+const HEAT_W = 180, HEAT_H = 92, HEAT_R = 17;     // grid cells; patch radius in CSS pixels
+const heat = { grid: document.createElement('canvas'), patches: null, forWidth: 0 };
+const heatColors = Array.from({ length: 256 }, (_, i) => cmap(i / 255, PLASMA));
+function heatPatches() {
+  const w = $('phonMap').clientWidth, h = $('phonMap').clientHeight;
+  if (heat.forWidth !== w) {
+    heat.forWidth = w;
+    heat.patches = phonemeMap.map(([, x, y]) => {
+      const [px, py] = mapPlace([x, y]), cells = [];
+      for (let r = 0; r < HEAT_H; r++) for (let c = 0; c < HEAT_W; c++) {
+        const g = Math.exp(-(((c + 0.5) / HEAT_W * w - px) ** 2 + ((r + 0.5) / HEAT_H * h - py) ** 2) / (2 * HEAT_R ** 2));
+        if (g > 0.0003) cells.push([r * HEAT_W + c, g]);
+      }
+      return cells;
+    });
+  }
+  return heat.patches;
+}
+// Probability per place and blank share for every frame; cached with the scores.
+function placeScores(scores) {
+  if (scores.places) return scores.places;
+  const { probs, nFrames, vocab } = scores, V = vocab.length, N = phonemeMap.length;
+  const to = mapPlaces(vocab, phonemeMap), sums = new Float32Array(nFrames * N), sound = new Float32Array(nFrames);
+  for (let f = 0; f < nFrames; f++) for (let k = SPECIAL; k < V; k++) {
+    sound[f] += probs[f * V + k];
+    if (to[k] >= 0) sums[f * N + to[k]] += probs[f * V + k];
+  }
+  return scores.places = { sums, sound, nFrames };
+}
+const AFTERGLOW = 0.08;      // s for the glow to fall to about a third
+function drawHeat(pos) {
+  const canvas = $('mapHeat'), mode = mapMode(), which = mapSignal();
+  canvas.style.display = mode === 'paths' ? 'none' : '';     // before measuring it
+  const ready = phonemeMap && which && mode !== 'paths' && canvas.clientWidth;
+  if (!ready) {
+    canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+    $('mapInfo').textContent = '';
+    return;
+  }
+  const { sums, sound, nFrames } = placeScores(detected[which].scores), N = phonemeMap.length;
+  const rescale = $('mapRescale').checked, levels = new Float32Array(N);
+  const nearest = (t) => Math.max(0, Math.min(nFrames - 1, Math.round((t - CENTRE_S) / FRAME_S)));
+  const value = (f, k) => sums[f * N + k] / (rescale ? Math.max(1e-9, sound[f]) : 1);
+  let blank = 0;
+  if (mode === 'view') {
+    const a = nearest(view.t0), b = Math.max(a, nearest(view.t1)), n = b - a + 1;
+    for (let f = a; f <= b; f++) { blank += (1 - sound[f]) / n; for (let k = 0; k < N; k++) levels[k] += value(f, k) / n; }
+  } else {
+    const f = nearest(pos), back = playing ? 12 : 0;
+    blank = 1 - sound[f];
+    for (let j = 0; j <= Math.min(back, f); j++) {
+      const fade = Math.exp(-j * FRAME_S / AFTERGLOW);
+      for (let k = 0; k < N; k++) levels[k] = Math.max(levels[k], fade * value(f - j, k));
+    }
+  }
+  const ranked = [...levels.keys()].sort((a, b) => levels[b] - levels[a]);
+  ranked.slice(topCount()).forEach((k) => { levels[k] = 0; });
+  const field = new Float32Array(HEAT_W * HEAT_H);
+  heatPatches().forEach((cells, k) => { if (levels[k] > 1e-4) for (const [i, g] of cells) field[i] += g * levels[k]; });
+  const img = new ImageData(HEAT_W, HEAT_H);
+  for (let i = 0; i < field.length; i++) {
+    const [r, g, b] = heatColors[Math.round(255 * Math.sqrt(Math.min(1, field[i])))];   // same scale as the phoneme heatmap
+    img.data[i * 4] = r; img.data[i * 4 + 1] = g; img.data[i * 4 + 2] = b; img.data[i * 4 + 3] = 255;
+  }
+  heat.grid.width = HEAT_W; heat.grid.height = HEAT_H;
+  heat.grid.getContext('2d').putImageData(img, 0, 0);
+  const dpr = window.devicePixelRatio || 1, W = Math.round(canvas.clientWidth * dpr), H = Math.round(canvas.clientHeight * dpr);
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(heat.grid, 0, 0, W, H);
+  $('mapInfo').textContent = `blank ${Math.round(blank * 100)}% · top: ` + ranked.slice(0, Math.min(3, topCount())).map((k) => `${phonemeMap[k][0]} ${Math.round(levels[k] * 100)}%`).join(', ');
+}
+function drawMap() {
+  const canvas = $('phonMap');
+  mapHits = [];
+  if (!encoded || !canvas.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1, ctx = canvas.getContext('2d');
+  canvas.width = Math.round(canvas.clientWidth * dpr);
+  canvas.height = Math.round(canvas.clientHeight * dpr);
+  ctx.scale(dpr, dpr);
+  const paths = mapMode() === 'paths', which = mapSignal(), track = paths ? mapTrack() : null;
+  canvas.classList.toggle('paths', paths);
+  $('mapBlank').style.display = $('mapTop').style.display = paths ? 'none' : '';
+  $('mapHint').textContent = MAP_HINT[mapMode()] + 'Phonemes this model hears as similar sit close together; the layout is measured from speech in 16 languages and never changes. Only near distances mean much.';
+  $('mapLabel').textContent = 'Phoneme map' + (which ? ` · ${which === 'orig' ? 'original' : 'reconstruction'}` : '');
+  const line = (points) => { ctx.beginPath(); points.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.stroke(); };
+  const totals = [];         // per group and step: sum of x, sum of y, count
+  ctx.lineJoin = ctx.lineCap = 'round';
+  if (track) for (const seg of freshGroups(which).segments) {
+    if (seg.end <= view.t0 || seg.t >= view.t1) continue;
+    const points = [];
+    for (let j = 0; j * MAP_STEP < Math.min(MAP_SPAN, seg.end - seg.t); j++) {
+      const p = mapPlace(mapAt(track, seg.t + j * MAP_STEP)), sum = (totals[seg.group] ||= [])[j] ||= [0, 0, 0];
+      points.push(p);
+      sum[0] += p[0]; sum[1] += p[1]; sum[2]++;
+    }
+    if (!points.length) continue;
+    mapHits.push({ seg, points });
+    ctx.strokeStyle = ctx.fillStyle = GROUP_COLORS[seg.group];
+    ctx.globalAlpha = 0.35; ctx.lineWidth = 1.2;
+    line(points);
+    ctx.beginPath(); ctx.arc(...points[0], 2.5, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = '14px system-ui, sans-serif';
+  ctx.strokeStyle = '#0b0e13'; ctx.lineWidth = 3;
+  const areas = which && freshGroups(which)?.areas;
+  for (const [i, [symbol, x, y]] of (phonemeMap || []).entries()) {
+    const at = mapPlace([x, y]);
+    ctx.strokeText(symbol, ...at);
+    ctx.fillStyle = areas ? GROUP_COLORS[areas[i]] || '#8a93a3' : FAMILY_NAMES.indexOf('ee eh') <= familyOf(symbol) ? '#ffcf5d' : '#7fe3d4';
+    ctx.fillText(symbol, ...at);
+  }
+  totals.forEach((steps, g) => {
+    const mean = steps.map(([x, y, n]) => [x / n, y / n]);
+    // outline first, so averages stand out from the hits
+    for (const [color, width] of [['#0b0e13', 7], [GROUP_COLORS[g], 3.5]]) {
+      ctx.strokeStyle = color; ctx.lineWidth = width;
+      line(mean);
+      const end = mean.at(-1), from = mean.findLast((p) => Math.hypot(end[0] - p[0], end[1] - p[1]) > 6);
+      if (!from) continue;
+      const a = Math.atan2(end[1] - from[1], end[0] - from[0]);
+      line([-0.5, 0, 0.5].map((side) => side ? [end[0] - 11 * Math.cos(a + side), end[1] - 11 * Math.sin(a + side)] : end));
+    }
+    ctx.fillStyle = GROUP_COLORS[g];
+    ctx.beginPath(); ctx.arc(...mean[0], 9, 0, 7); ctx.fill();
+    ctx.fillStyle = '#0b0e13';
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.fillText(groupName(g), ...mean[0]);
+  });
+  drawMapHead(currentPos());
+}
+function drawMapHead(pos) {
+  if (!$('phonMap').clientWidth) return;
+  drawHeat(pos);
+  const track = mapMode() === 'paths' ? mapTrack() : null;
+  $('mapHead').style.display = track ? '' : 'none';
+  if (!track) return;
+  const [x, y] = mapPlace(mapAt(track, pos));
+  $('mapHead').style.left = x + 'px';
+  $('mapHead').style.top = y + 'px';
+}
+['mapShow', 'mapRescale'].forEach((id) => $(id).addEventListener('change', drawMap));
+new ResizeObserver(drawMap).observe($('mapFig'));
+// Plays the hit whose line passes closest to a click.
+$('phonMap').addEventListener('click', (e) => {
+  const p = [e.offsetX, e.offsetY];
+  let best = null, least = 12;
+  for (const { seg, points } of mapHits) points.forEach((a, i) => {
+    const b = points[i + 1] || a, dx = b[0] - a[0], dy = b[1] - a[1];
+    const u = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    const d = Math.hypot(p[0] - a[0] - u * dx, p[1] - a[1] - u * dy);
+    if (d < least) { least = d; best = seg; }
+  });
+  if (best) playSegment(groupedSignal(), best);
+});
+
 // The letter sequence, and one button per group that plays its most typical segment.
 function showGroups() {
+  drawMap();
   $('grpText').replaceChildren(...['orig', 'recon'].flatMap((which) => {
     const found = freshGroups(which);
     if (!found) return [];
@@ -934,8 +1260,25 @@ function showGroups() {
 }
 
 // Onset lines, group bands and phoneme labels, on their own layer over every figure.
+// The numbers of the layers played at each hit, stacked.
+function drawLayerHits(ctx, x, dpr) {
+  const which = rebuiltSignal(), size = 11 * dpr, stacked = new Map();
+  if (!which) return;
+  ctx.font = `700 ${9 * dpr}px system-ui, sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const { t, layer } of freshLayers(which).hits) {
+    const row = stacked.get(t) || 0, left = x(t), y = row * (size + dpr);
+    stacked.set(t, row + 1);
+    if (t < view.t0 || t > view.t1) continue;
+    ctx.fillStyle = GROUP_COLORS[layer];
+    ctx.fillRect(left, y, size, size);
+    ctx.fillStyle = '#0b0e13';
+    ctx.fillText(layer + 1, left + size / 2, y + size / 2 + dpr / 2);
+  }
+}
 function drawMarks() {
   if (!encoded) return;
+  drawActivations();        // sets that figure's height, which its marks need
   const events = { orig: eventsFor('orig'), recon: eventsFor('recon') };
   const dpr = window.devicePixelRatio || 1;
   document.querySelectorAll('#result canvas.marks').forEach((canvas) => {
@@ -946,6 +1289,7 @@ function drawMarks() {
     const x = (t) => (t - view.t0) / (view.t1 - view.t0) * W;
     const which = canvas.dataset.which === 'groups' ? groupedSignal() : canvas.dataset.which;
     const { onsets, phonemes } = events[canvas.dataset.which] || { onsets: [], phonemes: [] };
+    if (canvas.dataset.which === 'groups' && playsLayers()) { drawLayerHits(ctx, x, dpr); return; }
     drawGroups(ctx, freshGroups(which)?.segments || [], x, W, H, dpr, !!canvas.closest('[data-view=wave]'));
     for (const { t, strength } of onsets) {
       if (t < view.t0 || t > view.t1) continue;
@@ -978,7 +1322,7 @@ function freshScores(which) {
 }
 function drawPhonemeMaps() {
   if (!encoded || !$('phonChk').checked || !viewOn('phon')) return;
-  const rescale = $('phonRescale').checked, dpr = window.devicePixelRatio || 1;
+  const rescale = $('phonRescale').checked, topK = topCount(), dpr = window.devicePixelRatio || 1;
   for (const which of ['orig', 'recon']) {
     const canvas = $(which === 'orig' ? 'phonOrig' : 'phonRecon'), scores = freshScores(which);
     if (!canvas.clientWidth) continue;
@@ -991,8 +1335,10 @@ function drawPhonemeMaps() {
     const img = new ImageData(nFrames, rows + 1);
     for (let f = 0; f < nFrames; f++) {
       const total = rescale ? Math.max(1e-9, 1 - blank[f]) : 1;
+      const at = f * rows, shown = topK >= rows ? null
+        : new Set([...Array(rows).keys()].sort((a, b) => sums[at + b] - sums[at + a]).slice(0, topK));
       for (let r = 0; r <= rows; r++) {
-        const rgb = r < rows ? cmap(Math.sqrt(sums[f * rows + r] / total), PLASMA) : Array(3).fill(20 + 150 * blank[f]);
+        const rgb = r < rows ? cmap(!shown || shown.has(r) ? Math.sqrt(sums[at + r] / total) : 0, PLASMA) : Array(3).fill(20 + 150 * blank[f]);
         img.data.set([...rgb, 255], (r * nFrames + f) * 4);
       }
     }
@@ -1052,6 +1398,7 @@ function showPhonemes() {
 function detectChanged() {
   $('onsetOpts').style.display = $('onsetChk').checked || groupsUseOnsets() ? '' : 'none';
   $('grpOpts').style.display = $('grpChk').checked ? '' : 'none';
+  $('grpBy').style.display = groupsUseOnsets() ? '' : 'none';
   syncViews();
   showPhonemes();
   showGroups();
@@ -1100,7 +1447,7 @@ async function salienceChanged() {
 
 function syncViews() {
   document.querySelectorAll('div[data-view]').forEach((d) => {
-    const on = viewOn(d.dataset.view) && (d.dataset.view !== 'phon' || $('phonChk').checked);
+    const on = viewOn(d.dataset.view) && (d.dataset.view !== 'phon' || $('phonChk').checked) && (d.dataset.view !== 'act' || $('grpChk').checked) && (d.dataset.view !== 'map' || $('grpChk').checked || $('phonChk').checked);
     d.style.display = on ? '' : 'none';
   });
   document.querySelectorAll('.phonfig').forEach((d) => { d.style.display = wantsDetect(d.dataset.which) ? '' : 'none'; });
@@ -1375,7 +1722,7 @@ function renderEncoded() {
     tr.innerHTML =
       `<td><input type="checkbox" class="lvchk" data-i="${l.index}"${levelOn[l.index] ? ' checked' : ''}></td>` +
       `<td>L${l.index}${l.index === 0 ? ' (coarsest)' : (l.index === encoded.nLevels - 1 ? ' (finest)' : '')}</td>` +
-      `<td>×${l.stride}</td><td>${l.T}</td>` +
+      `<td>×${l.stride}</td><td>${l.T}</td><td class="used"></td>` +
       `<td class="preview">${l.preview.join(' ')}…</td>`;
     tb.appendChild(tr);
   });
@@ -1394,23 +1741,39 @@ function keepMask() {
   return encoded.levels.map((l) => levelOn[l.index]);
 }
 
-async function doDecode() {
-  if (!encoded) return;
+const passCount = () => Math.max(1, Math.min(20, Math.round(+$('passes').value) || 1));
+// Different codes allowed per level, or null for no limit.
+const maxCodes = () => $('limChk').checked ? Math.max(1, Math.min(4096, Math.round(+$('limK').value) || 32)) : null;
+// Fills in what the last decode used; levels left out show their original codes.
+function showCodes(codes) {
+  document.querySelectorAll('#levels tbody tr').forEach((tr, i) => {
+    const used = codes.find((c) => c.index === i);
+    tr.querySelector('.used').textContent = !used ? '–' : used.after < used.before ? `${used.before} → ${used.after}` : used.before;
+    tr.querySelector('.preview').textContent = (used || encoded.levels[i]).preview.join(' ') + '…';
+  });
+}
+
+// One at a time; changes made meanwhile lead to a single re-run.
+const doDecode = latestOnly(async () => {
+  const from = encoded;
+  if (!from) return;
   $('decodeBtn').disabled = true;
-  const keep = keepMask();
-  const res = await send({ type: 'decode', keep });
+  const keep = keepMask(), limit = maxCodes(), passes = passCount();   // the controls may move on meanwhile
+  const res = await send({ type: 'decode', keep, maxCodes: limit, passes });
+  if (from !== encoded) return;      // a newer encode decodes itself
   reconBuf = res.decoded;
+  showCodes(res.codes);
   await updateSalience();
   spec.recon = null;
   syncSalInfo();
   drawFigures();
   const kept = keep.map((k, i) => k ? i : null).filter((x) => x !== null);
-  $('reconInfo').textContent = 'levels kept: ' + (kept.length ? kept.map((i) => 'L' + i).join(', ') : 'none (silence)');
+  $('reconInfo').textContent = 'levels kept: ' + (kept.length ? kept.map((i) => 'L' + i).join(', ') : 'none (silence)') + (limit ? `, up to ${limit} codes each` : '') + (passes > 1 ? `, ${passes} passes` : '');
   $('playRecon').disabled = $('playBoth').disabled = false;
   if (['recon', 'both'].includes(playing?.which)) play(playing.which);  // swap in the new decode at the same position; groups follow once found
   $('decodeBtn').disabled = false;
   updateDetection();
-}
+});
 
 // ---- events ----
 $('file').addEventListener('change', (e) => {
@@ -1454,12 +1817,15 @@ $('cropAll').addEventListener('click', () => setCrop(0, fileDur()));
 }));
 $('encodeBtn').addEventListener('click', doEncode);
 $('decodeBtn').addEventListener('click', doDecode);
+$('passes').addEventListener('change', doDecode);
+$('limChk').addEventListener('change', doDecode);
+$('limK').addEventListener('change', () => { if ($('limChk').checked) doDecode(); });
 $('selAll').addEventListener('click', () => selectLevels(() => true));
 $('selCoarse').addEventListener('click', () => selectLevels((i) => i === 0));
 $('levels').addEventListener('change', (e) => {
   if (e.target.matches('.lvchk')) levelOn[+e.target.dataset.i] = e.target.checked;
 });
-document.querySelectorAll('.viewchk').forEach((c) => c.addEventListener('change', syncViews));
+document.querySelectorAll('.viewchk').forEach((c) => c.addEventListener('change', () => { syncViews(); if (c.dataset.view === 'act') updateDetection(); }));
 $('playOrig').addEventListener('click', () => toggle('orig'));
 $('playRecon').addEventListener('click', () => toggle('recon'));
 $('toStart').addEventListener('click', () => seek(view.t0));
@@ -1479,13 +1845,19 @@ document.querySelectorAll('.loopchk').forEach((c) => c.addEventListener('change'
   if (preview) playPreview(previewPos());
 }));
 $('matchVol').addEventListener('change', () => { syncMatchInfo(); if (playing) play(playing.which); });
-['onsetChk', 'phonChk', 'grpChk', 'grpN', 'grpFrom', 'detectOn'].forEach((id) => $(id).addEventListener('change', detectChanged));
+['onsetChk', 'phonChk', 'grpChk', 'grpN', 'grpFrom', 'grpBy', 'detectOn'].forEach((id) => $(id).addEventListener('change', detectChanged));
 $('phonRescale').addEventListener('change', drawPhonemeMaps);
+document.querySelectorAll('.topchk').forEach((c) => c.addEventListener('change', () => setTop({ on: c.checked })));
+document.querySelectorAll('.topk').forEach((c) => {
+  c.addEventListener('input', () => { if (c.valueAsNumber >= 1) setTop({ on: true, k: Math.round(c.valueAsNumber) }, c); });
+  c.addEventListener('change', () => { c.value = top.k; });      // tidy up what was typed
+});
 $('phonExport').addEventListener('click', exportScores);
 $('onsetSens').addEventListener('input', () => { drawMarks(); showPhonemes(); if (groupsUseOnsets()) updateDetection(); });
 $('selBeatbox').addEventListener('click', () => selectLevels((i) => i > 0));
 $('playGroups').addEventListener('click', () => toggle('groups'));
-['grpSound', 'grpFollow', 'grpVsOrig'].forEach((id) => $(id).addEventListener('change', groupSoundChanged));
+['grpSound', 'grpFollow', 'grpVsOrig', 'grpSeveral'].forEach((id) => $(id).addEventListener('change', groupSoundChanged));
+$('grpMode').addEventListener('change', () => { groupSoundChanged(); drawMarks(); updateDetection(); });
 $('playBoth').addEventListener('click', () => toggle('both'));
 $('bothMode').addEventListener('change', () => { if (playing?.which === 'both') play('both'); });
 $('selRegion').addEventListener('click', () => setSelecting(!$('result').classList.contains('selecting')));
@@ -1497,6 +1869,7 @@ $('fullView').addEventListener('click', () => encoded && setView(FULL()));
 
 syncProcUI();
 syncFxLabels();
+detectChanged();
 initWorker();
 </script>
 </body>
